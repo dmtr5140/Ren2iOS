@@ -1,4 +1,4 @@
-# Ren2iOS - any Ren'Py game on iOS.
+# Ren2iOS - любая игра движка Ren'Py на iOS.
 
 ( 🇷🇺 Русский | [🇺🇸 English](README.en.md) )
 
