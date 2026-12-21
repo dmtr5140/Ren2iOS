@@ -1,17 +1,17 @@
-# Ren2iOS
+# Ren2iOS - any Ren'Py game on iOS.
 
-Личный sideload-плеер Ren'Py для iOS без App Store. Всё хранится и работает строго локально на устройстве, без встроенного игрового контента, без Wi-Fi/HTTP-приёмников и без телеметрии.
+Плеер Ren'Py для iOS. Всё хранится и работает строго локально на устройстве, без телеметрии.
 
 Репозиторий собирает **два пустых unsigned `.ipa`**:
-- **Ren2iOS** (`local.personal.ren2ios`) — **Ren'Py 8.6.2** (Python 3.12, SDL3), iOS 15.0+, нативный **Liquid Glass** на iOS 26+ (с переключателем в настройках) и классический тёмный интерфейс на iOS ≤ 18.
-- **Ren2iOS Legacy** (`local.personal.ren2ios.legacy`) — **Ren'Py 7.8.7** (Python 2.7, SDL2), iOS 15.0+, классический тёмный интерфейс на всех версиях iOS и янтарный бейдж **`7`** на иконке.
+- **Ren2iOS** (`local.personal.ren2ios`) — **Ren'Py 8.6.2** (Python 3.12, SDL3), для новых игр. iOS 15.0+, нативный **Liquid Glass** на iOS 26+ (с возможностью вернуть классический дизайн в настройках) и классический тёмный интерфейс на iOS ≤ 18.
+- **Ren2iOS Legacy** (`local.personal.ren2ios.legacy`) — **Ren'Py 7.8.7** (Python 2.7, SDL2), для старых игр. iOS 15.0+, классический тёмный интерфейс на всех версиях iOS и янтарный бейдж **`7`** на иконке.
 
 ---
 
 ## Возможности
 
-- **Полностью локальный импорт из «Файлов» / «Загрузок»:** поддержка `.apk` (включая RAPT `assets/x-game/` с покомпонентным снятием префикса `x-`), `.zip`, `.xapk`, `.apks`, `.obb` и распакованных папок через `UIDocumentPickerViewController` (`asCopy: false`), потоковая распаковка поверх `zlib` с защитой от Zip Slip.
-- **Проверка совместимости до распаковки:** безопасный парсер `.rpyc` (`RENPY RPC2` и legacy) на Swift без выполнения pickle-кода определяет поколение Python (2 vs 3) и предупреждает, если игру нужно импортировать в другой хост.
+- **Кроссплатформенность»:** поддержка `.apk`, `.zip`, `.xapk`, `.apks`, `.obb` и распакованных папок через `UIDocumentPickerViewController` (`asCopy: false`), потоковая распаковка поверх `zlib` с защитой от Zip Slip.
+- **Проверка совместимости до распаковки:** безопасный парсер `.rpyc` (`REN'PY RPC2` и legacy) на Swift без выполнения pickle-кода определяет поколение Python (2 vs 3) и предупреждает, если игру нужно импортировать в другой хост.
 - **Приватность:**
   - `UIFileSharingEnabled` и `LSSupportsOpeningDocumentsInPlace` удалены из `Info.plist`.
   - Контейнеры игр лежат под UUID в `Library/Application Support/vault/<UUID>/` с `URLFileProtection.complete` и `isExcludedFromBackup = true`.
@@ -54,7 +54,10 @@ Ren2iOS/
 
 ---
 
-## Сборка `.ipa`
+## Получение `.ipa`
+
+### Готовые сборки
+В вкладке Release лежат готовые .ipa файлы, доступные к скачиванию любому желающему. Остается лишь подписать пакет, установить и пользоваться.
 
 ### Через GitHub Actions
 Workflow [`.github/workflows/hosts.yml`](.github/workflows/hosts.yml) автоматически запускает `pytest` и собирает оба артефакта:
@@ -91,3 +94,5 @@ python3 -m tools.detect /path/to/game.zip
 python3 -m tools.rpyc /path/to/script.rpyc
 ```
 *(Если игра распространяется в `.7z`, на десктопе распакуй её в папку или перепакуй в `.zip` — внутри iOS-приложения `.7z` намеренно не поддерживается.)*
+
+### Сделано с помощью ИИ. (Gemini Hydrogen)
