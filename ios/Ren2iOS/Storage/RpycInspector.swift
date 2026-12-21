@@ -261,7 +261,7 @@ enum RpycInspector {
                 guard pos < count else { pos = count; break }
                 let len = Int(data[pos]); pos += 1
                 guard pos + len <= count else { pos = count; break }
-                let s = String(data: data.subdata(in: pos..<(pos + len)), encoding: .latin1)
+                let s = String(data: data.subdata(in: pos..<(pos + len)), encoding: .isoLatin1)
                 pos += len
                 sawVersionKeyRecently = (s == "version")
 
@@ -272,7 +272,7 @@ enum RpycInspector {
                 pos += 4
                 guard len >= 0, pos + len <= count else { pos = count; break }
                 if len == 7 {
-                    let s = String(data: data.subdata(in: pos..<(pos + 7)), encoding: .latin1)
+                    let s = String(data: data.subdata(in: pos..<(pos + 7)), encoding: .isoLatin1)
                     sawVersionKeyRecently = (s == "version")
                 } else {
                     sawVersionKeyRecently = false
