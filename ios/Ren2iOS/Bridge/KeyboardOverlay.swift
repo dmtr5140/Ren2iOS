@@ -35,12 +35,19 @@ private struct OverlayKeyItem: Identifiable {
 /// Transparent pass-through window that only intercepts hits on interactive overlay views.
 private final class PassThroughOverlayWindow: UIWindow {
     weak var buttonView: UIView?
+    weak var dismissKeyboardButton: UIView?
     weak var panelView: UIView?
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if let panel = panelView, !panel.isHidden {
             let local = convert(point, to: panel)
             if panel.bounds.contains(local), let hit = panel.hitTest(local, with: event) {
+                return hit
+            }
+        }
+        if let dismissBtn = dismissKeyboardButton, !dismissBtn.isHidden {
+            let local = convert(point, to: dismissBtn)
+            if dismissBtn.bounds.contains(local), let hit = dismissBtn.hitTest(local, with: event) {
                 return hit
             }
         }
@@ -87,6 +94,7 @@ final class KeyboardOverlayController: NSObject {
         // Trigger view load and bind hitTest targets
         _ = vc.view
         win.buttonView = vc.floatingButton
+        win.dismissKeyboardButton = vc.dismissKeyboardButton
         win.panelView = vc.panelHost.view
 
         self.rootVC = vc
@@ -97,6 +105,7 @@ final class KeyboardOverlayController: NSObject {
 
 private final class OverlayContainerViewController: UIViewController {
     let floatingButton = UIButton(type: .system)
+    let dismissKeyboardButton = UIButton(type: .system)
     let panelHost = UIHostingController(rootView: AnyView(EmptyView()))
     private var isPanelOpen = false
 
@@ -105,7 +114,9 @@ private final class OverlayContainerViewController: UIViewController {
         view.backgroundColor = .clear
 
         setupFloatingButton()
+        setupDismissKeyboardButton()
         setupPanel()
+        registerKeyboardObservers()
     }
 
     private func setupFloatingButton() {
@@ -121,6 +132,52 @@ private final class OverlayContainerViewController: UIViewController {
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         floatingButton.addGestureRecognizer(pan)
         view.addSubview(floatingButton)
+    }
+
+    private func setupDismissKeyboardButton() {
+        dismissKeyboardButton.frame = CGRect(x: 74, y: 63, width: 40, height: 40)
+        dismissKeyboardButton.backgroundColor = UIColor(red: 0.35, green: 0.40, blue: 0.92, alpha: 0.85)
+        dismissKeyboardButton.tintColor = .white
+        dismissKeyboardButton.layer.cornerRadius = 20
+        dismissKeyboardButton.layer.borderWidth = 1
+        dismissKeyboardButton.layer.borderColor = UIColor.white.withAlphaComponent(0.28).cgColor
+        dismissKeyboardButton.setImage(UIImage(systemName: "keyboard.chevron.compact.down"), for: .normal)
+        dismissKeyboardButton.isHidden = true
+        dismissKeyboardButton.addTarget(self, action: #selector(dismissSystemKeyboardAction), for: .touchUpInside)
+        view.addSubview(dismissKeyboardButton)
+    }
+
+    private func registerKeyboardObservers() {
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.syncDismissButtonPosition()
+                self?.dismissKeyboardButton.isHidden = false
+            }
+        }
+        nc.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.dismissKeyboardButton.isHidden = true
+            }
+        }
+    }
+
+    private func syncDismissButtonPosition() {
+        let rightSideX = floatingButton.frame.maxX + 8
+        let targetX: CGFloat
+        if rightSideX + dismissKeyboardButton.bounds.width <= view.bounds.width - 8 {
+            targetX = rightSideX
+        } else {
+            targetX = max(8, floatingButton.frame.minX - dismissKeyboardButton.bounds.width - 8)
+        }
+        dismissKeyboardButton.center = CGPoint(
+            x: targetX + dismissKeyboardButton.bounds.width / 2,
+            y: floatingButton.center.y
+        )
+    }
+
+    @objc private func dismissSystemKeyboardAction() {
+        KeyboardOverlayHelper.hideSystemKeyboard()
     }
 
     private func setupPanel() {
@@ -157,6 +214,21 @@ private final class OverlayContainerViewController: UIViewController {
         let nx = min(max(floatingButton.center.x + delta.x, halfW + 8), bounds.width - halfW - 8)
         let ny = min(max(floatingButton.center.y + delta.y, halfH + 8), bounds.height - halfH - 8)
         floatingButton.center = CGPoint(x: nx, y: ny)
+        syncDismissButtonPosition()
+    }
+}
+
+@MainActor
+private enum KeyboardOverlayHelper {
+    static func hideSystemKeyboard() {
+        ren2ios_sdl_hide_system_keyboard()
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        for scene in UIApplication.shared.connectedScenes {
+            guard let ws = scene as? UIWindowScene else { continue }
+            for win in ws.windows {
+                win.endEditing(true)
+            }
+        }
     }
 }
 
@@ -165,6 +237,7 @@ private struct KeyboardPanelView: View {
 
     @State private var selectedTab = 0
     @State private var ctrlActive = false
+    @State private var systemKeyboardVisible = false
 
     private let renpyKeys: [OverlayKeyItem] = [
         OverlayKeyItem("Esc", scancode: 41, keycode: 27),
@@ -216,14 +289,31 @@ private struct KeyboardPanelView: View {
                 .pickerStyle(.segmented)
 
                 Button {
-                    ren2ios_sdl_show_system_keyboard()
+                    if systemKeyboardVisible || ren2ios_sdl_is_system_keyboard_active() != 0 {
+                        KeyboardOverlayHelper.hideSystemKeyboard()
+                        systemKeyboardVisible = false
+                    } else {
+                        ren2ios_sdl_show_system_keyboard()
+                        systemKeyboardVisible = true
+                    }
                 } label: {
-                    Text("⌨️")
-                        .font(.subheadline)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.16))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    HStack(spacing: 4) {
+                        Text("⌨️")
+                            .font(.subheadline)
+                        if systemKeyboardVisible {
+                            Image(systemName: "chevron.down")
+                                .font(.caption2.bold())
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .foregroundColor(.white)
+                    .background(
+                        systemKeyboardVisible
+                            ? Color(red: 0.35, green: 0.40, blue: 0.92).opacity(0.85)
+                            : Color.white.opacity(0.16)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
 
                 Button(action: onClose) {
@@ -262,6 +352,12 @@ private struct KeyboardPanelView: View {
             cornerRadius: 14,
             fallbackColor: Color.black.opacity(0.76)
         )
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            systemKeyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            systemKeyboardVisible = false
+        }
     }
 
     private func handleKeyTap(_ item: OverlayKeyItem) {

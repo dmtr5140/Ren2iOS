@@ -51,6 +51,43 @@ void ren2ios_sdl_show_system_keyboard(void) {
     }
 }
 
+void ren2ios_sdl_hide_system_keyboard(void) {
+    SDL_Window *win = SDL_GetKeyboardFocus();
+    if (win) {
+        SDL_StopTextInput(win);
+    }
+    int count = 0;
+    SDL_Window **wins = SDL_GetWindows(&count);
+    if (wins) {
+        for (int i = 0; i < count; ++i) {
+            if (wins[i]) {
+                SDL_StopTextInput(wins[i]);
+            }
+        }
+        SDL_free(wins);
+    }
+}
+
+int ren2ios_sdl_is_system_keyboard_active(void) {
+    SDL_Window *win = SDL_GetKeyboardFocus();
+    if (win && SDL_TextInputActive(win)) {
+        return 1;
+    }
+    int count = 0;
+    SDL_Window **wins = SDL_GetWindows(&count);
+    int active = 0;
+    if (wins) {
+        for (int i = 0; i < count; ++i) {
+            if (wins[i] && SDL_TextInputActive(wins[i])) {
+                active = 1;
+                break;
+            }
+        }
+        SDL_free(wins);
+    }
+    return active;
+}
+
 #else
 #include <SDL.h>
 
@@ -75,6 +112,14 @@ void ren2ios_sdl_send_key(int scancode, int keycode, int modifiers, int is_down)
 
 void ren2ios_sdl_show_system_keyboard(void) {
     SDL_StartTextInput();
+}
+
+void ren2ios_sdl_hide_system_keyboard(void) {
+    SDL_StopTextInput();
+}
+
+int ren2ios_sdl_is_system_keyboard_active(void) {
+    return SDL_IsTextInputActive() ? 1 : 0;
 }
 
 #endif

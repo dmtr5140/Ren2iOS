@@ -52,6 +52,8 @@ SDL_Window *SDL_GetKeyboardFocus(void);
 SDL_Window **SDL_GetWindows(int *count);
 SDL_WindowID SDL_GetWindowID(SDL_Window *window);
 bool SDL_StartTextInput(SDL_Window *window);
+bool SDL_StopTextInput(SDL_Window *window);
+bool SDL_TextInputActive(SDL_Window *window);
 bool SDL_PushEvent(SDL_Event *event);
 void SDL_free(void *mem);
 

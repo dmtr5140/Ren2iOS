@@ -51,9 +51,13 @@ typedef union SDL_Event {
     Uint8 padding[56];
 } SDL_Event;
 
+typedef int SDL_bool;
+
 SDL_Window *SDL_GetKeyboardFocus(void);
 Uint32 SDL_GetWindowID(SDL_Window *window);
 void SDL_StartTextInput(void);
+void SDL_StopTextInput(void);
+SDL_bool SDL_IsTextInputActive(void);
 int SDL_PushEvent(SDL_Event *event);
 
 #ifdef __cplusplus
