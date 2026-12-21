@@ -137,6 +137,10 @@ def patch_info_plist(
         "UIInterfaceOrientationLandscapeRight",
         "UIInterfaceOrientationLandscapeLeft",
     ]
+    if py_major == 2:
+        plist["UIDesignRequiresCompatibility"] = True
+    else:
+        plist.pop("UIDesignRequiresCompatibility", None)
 
     _write_bytes_writable(plist_path, plistlib.dumps(plist))
 
@@ -379,6 +383,8 @@ def patch_pbxproj(
             f"REN2IOS_SDL_MAJOR={sdl_major}",
             "$(inherited)",
         ]
+        if py_major == 2:
+            bs["OTHER_SWIFT_FLAGS"] = ["$(inherited)", "-DREN2IOS_LEGACY"]
         bs["HEADER_SEARCH_PATHS"] = [
             "$(inherited)",
             "$(SRCROOT)/Ren2iOS/Bridge",

@@ -214,8 +214,10 @@ struct LibraryView: View {
                 .tint(Color(red: 0.45, green: 0.50, blue: 0.98))
         }
         .padding(12)
-        .background(Color.white.opacity(0.08))
-        .cornerRadius(12)
+        .ren2iosGlassCard(
+            cornerRadius: 12,
+            fallbackColor: Color.white.opacity(0.08)
+        )
         .padding(.horizontal, 16)
         .padding(.top, 8)
     }
@@ -338,9 +340,8 @@ private struct GameCardView: View {
                     .font(.caption2.bold())
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Color.black.opacity(0.65))
                     .foregroundColor(game.source == .apk ? Color.green : Color.cyan)
-                    .clipShape(Capsule())
+                    .ren2iosGlassCapsule(fallbackColor: Color.black.opacity(0.65))
                     .padding(8)
             }
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -363,7 +364,10 @@ private struct GameCardView: View {
             }
         }
         .padding(10)
-        .background(Color(red: 0.11, green: 0.13, blue: 0.18))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .ren2iosGlassCard(
+            cornerRadius: 14,
+            fallbackColor: Color(red: 0.11, green: 0.13, blue: 0.18),
+            interactive: true
+        )
     }
 }

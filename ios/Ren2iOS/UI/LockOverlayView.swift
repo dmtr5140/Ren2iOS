@@ -60,9 +60,12 @@ struct LockOverlayView: View {
                     }
                     .padding(.horizontal, 24)
                     .padding(.vertical, 12)
-                    .background(Color(red: 0.38, green: 0.42, blue: 0.95))
                     .foregroundColor(.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .ren2iosGlassCapsule(
+                        fallbackColor: Color(red: 0.38, green: 0.42, blue: 0.95),
+                        tint: Color(red: 0.38, green: 0.42, blue: 0.95),
+                        interactive: true
+                    )
                 }
                 .disabled(lockManager.isAuthenticating)
             }

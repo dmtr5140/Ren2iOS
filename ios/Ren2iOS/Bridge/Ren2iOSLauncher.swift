@@ -52,6 +52,10 @@ public final class Ren2iOSLauncher: NSObject {
         setenv("RENPY_HOST_GAMEDIR", gameDir.path, 1)
         setenv("RENPY_HOST_SAVEDIR", savesDir.path, 1)
         setenv("RENPY_HOST_SOURCE", game.source.rawValue, 1)
+        setenv("SDL_IOS_ORIENTATIONS", "LandscapeLeft LandscapeRight", 1)
+        setenv("SDL_ORIENTATIONS", "LandscapeLeft LandscapeRight", 1)
+
+        ren2ios_lock_landscape_for_game()
 
         selectedGame = game
 

@@ -258,11 +258,9 @@ private struct KeyboardPanelView: View {
             }
         }
         .padding(12)
-        .background(Color.black.opacity(0.76))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Color.white.opacity(0.18), lineWidth: 1)
+        .ren2iosGlassCard(
+            cornerRadius: 14,
+            fallbackColor: Color.black.opacity(0.76)
         )
     }
 
