@@ -202,12 +202,17 @@ class TestRpycParser(unittest.TestCase):
             )
             self.assertEqual(detect_engine_version_from_dir(root), "8.6.2")
 
-        # Fallback to renpy/__init__.py
+        # Fallback to renpy/__init__.py and Python 2 u'...' vc_version.py
         ver = detect_engine_version_from_entries(
             ["renpy/__init__.py"],
             read_text=lambda _p: "version_tuple = (7, 8, 7, vc_version)\n",
         )
         self.assertEqual(ver, "7.8.7")
+        ver_u = detect_engine_version_from_entries(
+            ["renpy/vc_version.py"],
+            read_text=lambda _p: "version = u'7.8.7.25031702'\n",
+        )
+        self.assertEqual(ver_u, "7.8.7")
 
         # Fallback to lib/py3-* or py_major_hint without guessing exact patch
         self.assertEqual(

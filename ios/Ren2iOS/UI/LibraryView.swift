@@ -97,6 +97,7 @@ struct LibraryView: View {
 
     @State private var showFilePicker = false
     @State private var showFolderPicker = false
+    @State private var pendingPickedURL: URL?
     @State private var settingsGame: GameEntry?
     @State private var renameTarget: GameEntry?
     @State private var renameText = ""
@@ -214,14 +215,24 @@ struct LibraryView: View {
             }
         }
         .navigationViewStyle(.stack)
-        .sheet(isPresented: $showFilePicker) {
+        .sheet(isPresented: $showFilePicker, onDismiss: {
+            if let url = pendingPickedURL {
+                pendingPickedURL = nil
+                handlePickedURL(url)
+            }
+        }) {
             DocumentPickerWrapper(types: supportedArchiveTypes, asCopy: false) { url in
-                if let url { handlePickedURL(url) }
+                pendingPickedURL = url
             }
         }
-        .sheet(isPresented: $showFolderPicker) {
+        .sheet(isPresented: $showFolderPicker, onDismiss: {
+            if let url = pendingPickedURL {
+                pendingPickedURL = nil
+                handlePickedURL(url)
+            }
+        }) {
             DocumentPickerWrapper(types: [.folder], asCopy: false) { url in
-                if let url { handlePickedURL(url) }
+                pendingPickedURL = url
             }
         }
         .sheet(item: $settingsGame) { game in
@@ -229,14 +240,17 @@ struct LibraryView: View {
                 settingsGame = nil
             }
         }
-        .alert("Несовместимая версия Ren'Py", isPresented: Binding(
-            get: { mismatchPrecheck != nil },
-            set: { if !$0 { mismatchPrecheck = nil } }
-        )) {
+        .alert(
+            mismatchPrecheck?.mismatchAlertTitle ?? "Несовместимая версия Ren'Py",
+            isPresented: Binding(
+                get: { mismatchPrecheck != nil },
+                set: { if !$0 { mismatchPrecheck = nil } }
+            )
+        ) {
             Button("Отмена", role: .cancel) {
                 mismatchPrecheck = nil
             }
-            Button("Всё равно попробовать") {
+            Button("Всё равно импортировать") {
                 if let pre = mismatchPrecheck {
                     mismatchPrecheck = nil
                     startImport(precheck: pre)

@@ -40,11 +40,20 @@ struct ImportPrecheckResult {
         return detected != hostPyMajor
     }
 
+    var mismatchAlertTitle: String {
+        if detectedPyMajor == 3 && hostPyMajor == 2 {
+            return "Игра слишком новая для Legacy"
+        } else if detectedPyMajor == 2 && hostPyMajor == 3 {
+            return "Игра старой версии (Legacy)"
+        }
+        return "Несовместимая версия Ren'Py"
+    }
+
     var mismatchWarningMessage: String {
-        if detectedPyMajor == 2 && hostPyMajor == 3 {
-            return "Эта игра собрана под Ren'Py 7.x (Python 2), импортируй её в Ren2iOS Legacy."
-        } else if detectedPyMajor == 3 && hostPyMajor == 2 {
-            return "Эта игра собрана под Ren'Py 8.x (Python 3), импортируй её в Ren2iOS."
+        if detectedPyMajor == 3 && hostPyMajor == 2 {
+            return "Эта игра собрана под Ren'Py \(engineHint) (Python 3), а это Ren2iOS Legacy (Ren'Py 7.8.7). Здесь она вылетит — импортируй её в обычный Ren2iOS."
+        } else if detectedPyMajor == 2 && hostPyMajor == 3 {
+            return "Эта игра собрана под Ren'Py \(engineHint) (Python 2), а это новый Ren2iOS (Ren'Py 8.6.2). Здесь она не запустится — импортируй её в Ren2iOS Legacy."
         }
         return "Версия движка игры может не совпадать с текущим хостом."
     }
@@ -88,6 +97,52 @@ final class StreamingZipReader {
             out.append(chunk)
         }
         return out
+    }
+
+    private struct FoundRpycPythonMajor: Error {
+        let pyMajor: Int
+    }
+
+    private struct ScanLimitReached: Error {}
+
+    /// Streams an .rpa (or large entry) with O(1) memory to detect the first RENPY RPC2 payload.
+    func scanEntryForRpc2(_ entry: Entry, maxScanBytes: Int = 64 * 1024 * 1024) -> Int? {
+        var window = Data()
+        var scanned = 0
+        let windowCap = 1024 * 1024
+
+        do {
+            try streamEntry(entry) { chunk in
+                scanned += chunk.count
+                window.append(chunk)
+
+                if let range = window.range(of: RpycInspector.rpc2Magic) {
+                    let tailAvailable = window.count - range.lowerBound
+                    if tailAvailable >= RpycInspector.rpc2HeaderSize {
+                        let slice = window.subdata(in: range.lowerBound..<window.count)
+                        let info = RpycInspector.inspect(data: slice)
+                        if let py = info.pyMajor {
+                            throw FoundRpycPythonMajor(pyMajor: py)
+                        }
+                    }
+                    // Keep from magic onward until we accumulate enough bytes for slot 1
+                    if range.lowerBound > 0 && window.count > windowCap {
+                        window.removeSubrange(0..<range.lowerBound)
+                    }
+                } else if window.count > 64 {
+                    window.removeSubrange(0..<(window.count - 64))
+                }
+
+                if scanned >= maxScanBytes {
+                    throw ScanLimitReached()
+                }
+            }
+        } catch let found as FoundRpycPythonMajor {
+            return found.pyMajor
+        } catch {
+            return nil
+        }
+        return nil
     }
 
     func extractEntry(_ entry: Entry, to destinationURL: URL) throws {
@@ -371,6 +426,12 @@ final class GameImporter {
                             return nil
                         }
                         return try? innerReader.readEntryData(e, maxBytes: 16 * 1024 * 1024)
+                    },
+                    scanRpa: { name in
+                        guard let e = innerReader.entries.first(where: { $0.name.replacingOccurrences(of: "\\", with: "/") == name }) else {
+                            return nil
+                        }
+                        return innerReader.scanEntryForRpc2(e)
                     }
                 )
             }
@@ -387,6 +448,12 @@ final class GameImporter {
                     return nil
                 }
                 return try? reader.readEntryData(e, maxBytes: 16 * 1024 * 1024)
+            },
+            scanRpa: { name in
+                guard let e = reader.entries.first(where: { $0.name.replacingOccurrences(of: "\\", with: "/") == name }) else {
+                    return nil
+                }
+                return reader.scanEntryForRpc2(e)
             }
         )
     }
@@ -490,7 +557,17 @@ final class GameImporter {
             names: relPaths,
             forcedSource: nil,
             readFile: { rel in
-                try? Data(contentsOf: dirURL.appendingPathComponent(rel), options: [.mappedIfSafe])
+                let target = dirURL.appendingPathComponent(rel)
+                if let attrs = try? FileManager.default.attributesOfItem(atPath: target.path),
+                   let size = attrs[.size] as? NSNumber,
+                   size.int64Value > 16 * 1024 * 1024
+                {
+                    return nil
+                }
+                return try? Data(contentsOf: target, options: [.mappedIfSafe])
+            },
+            scanRpa: { rel in
+                scanDirectoryRpaForRpc2(at: dirURL.appendingPathComponent(rel))
             }
         )
     }
@@ -500,36 +577,39 @@ final class GameImporter {
         isDirectory: Bool,
         names: [String],
         forcedSource: GameSourceType?,
-        readFile: (String) -> Data?
+        readFile: (String) -> Data?,
+        scanRpa: (String) -> Int?
     ) -> ImportPrecheckResult {
         let (prefix, detectedSource, stripX) = findContentPrefix(names: names, forcedSource: forcedSource)
 
-        var rpycCandidates = names.filter { $0.hasPrefix(prefix) && $0.lowercased().hasSuffix(".rpyc") }
-        rpycCandidates.sort { a, b in
-            let aPri = (a.hasSuffix("script.rpyc") || a.hasSuffix("x-script.rpyc")) ? 0 : 1
-            let bPri = (b.hasSuffix("script.rpyc") || b.hasSuffix("x-script.rpyc")) ? 0 : 1
-            if aPri != bPri { return aPri < bPri }
-            return a < b
-        }
+        let structure = detectEngineFromStructure(names: names, readFile: readFile)
+        var pyMajor: Int? = structure.pyMajor
 
-        var pyMajor: Int?
-        for cand in rpycCandidates {
-            if let data = readFile(cand) {
-                let info = RpycInspector.inspect(data: data)
-                if let py = info.pyMajor {
-                    pyMajor = py
-                    break
+        if pyMajor == nil {
+            var rpycCandidates = names.filter { $0.hasPrefix(prefix) && $0.lowercased().hasSuffix(".rpyc") }
+            rpycCandidates.sort { a, b in
+                let aPri = (a.hasSuffix("script.rpyc") || a.hasSuffix("x-script.rpyc")) ? 0 : 1
+                let bPri = (b.hasSuffix("script.rpyc") || b.hasSuffix("x-script.rpyc")) ? 0 : 1
+                if aPri != bPri { return aPri < bPri }
+                return a < b
+            }
+
+            for cand in rpycCandidates {
+                if let data = readFile(cand) {
+                    let info = RpycInspector.inspect(data: data)
+                    if let py = info.pyMajor {
+                        pyMajor = py
+                        break
+                    }
                 }
             }
         }
 
-        // Fallback: inspect .rpa header/index if no loose .rpyc exists
+        // Streaming fallback: scan .rpa archives of any size without loading entire file into RAM
         if pyMajor == nil {
             let rpaCandidates = names.filter { $0.hasPrefix(prefix) && $0.lowercased().hasSuffix(".rpa") }.sorted()
             for rpaName in rpaCandidates {
-                if let rpaData = readFile(rpaName),
-                   let py = inspectFirstRpycInRpa(data: rpaData)
-                {
+                if let py = scanRpa(rpaName) {
                     pyMajor = py
                     break
                 }
@@ -537,10 +617,14 @@ final class GameImporter {
         }
 
         let engineHint: String
-        switch pyMajor {
-        case 3: engineHint = "8.x"
-        case 2: engineHint = "7.x"
-        default: engineHint = "unknown"
+        if let exact = structure.exactVersion {
+            engineHint = exact
+        } else {
+            switch pyMajor {
+            case 3: engineHint = "8.x"
+            case 2: engineHint = "7.x"
+            default: engineHint = "unknown"
+            }
         }
 
         let title = sourceURL.deletingPathExtension().lastPathComponent
@@ -560,41 +644,88 @@ final class GameImporter {
         )
     }
 
-    private func inspectFirstRpycInRpa(data: Data) -> Int? {
-        guard let nl = data.firstIndex(of: 0x0A),
-              let header = String(data: data.subdata(in: 0..<nl), encoding: .ascii)
-        else {
-            return nil
+    private func detectEngineFromStructure(
+        names: [String],
+        readFile: (String) -> Data?
+    ) -> (pyMajor: Int?, exactVersion: String?) {
+        var exactVersion: String?
+        let versionPaths = names.filter {
+            $0.hasSuffix("renpy/vc_version.py")
+                || $0.hasSuffix("renpy/__init__.py")
+                || $0.hasSuffix("x-renpy/x-vc_version.py")
+                || $0.hasSuffix("x-renpy/x-__init__.py")
         }
-        let parts = header.split(separator: " ")
-        guard parts.count >= 2 else { return nil }
-        let magic = String(parts[0])
-        let offsetHex = String(parts[1])
-        guard let indexOffset = Int(offsetHex, radix: 16), indexOffset < data.count else { return nil }
+        for path in versionPaths {
+            if let data = readFile(path),
+               let text = String(data: data, encoding: .utf8)
+            {
+                if let ver = parseRenpyVersionTuple(in: text) {
+                    exactVersion = ver
+                    if let major = Int(ver.split(separator: ".").first ?? "") {
+                        return (major >= 8 ? 3 : 2, exactVersion)
+                    }
+                }
+            }
+        }
 
-        let key: Int
-        if magic == "RPA-3.0", parts.count >= 3 {
-            key = Int(parts[2], radix: 16) ?? 0
-        } else if magic == "RPA-3.2", parts.count >= 4 {
-            key = Int(parts[3], radix: 16) ?? 0
-        } else if magic == "RPA-2.0" {
-            key = 0
-        } else {
-            return nil
+        for name in names {
+            if name.contains("/lib/py3-") || name.hasPrefix("lib/py3-") || name.contains("/libpython3.") {
+                return (3, exactVersion)
+            }
+            if name.contains("/lib/py2-") || name.hasPrefix("lib/py2-") || name.contains("/libpython2.") {
+                return (2, exactVersion)
+            }
         }
+        return (nil, exactVersion)
+    }
 
-        let compressed = data.subdata(in: indexOffset..<data.count)
-        guard let rawIndex = try? RpycInspector.safeZlibDecompress(compressed) else { return nil }
-        let scan = RpycInspector.scanPickleOpcodes(rawIndex)
-        _ = key
-        // If we found opcode hints in the index itself or cannot easily unpack tuples without full dict parser,
-        // fallback: locate magic "RENPY RPC2" inside the .rpa blob directly!
-        if let rpc2Range = data.range(of: RpycInspector.rpc2Magic) {
-            let sub = data.subdata(in: rpc2Range.lowerBound..<min(data.count, rpc2Range.lowerBound + 512 * 1024))
-            let info = RpycInspector.inspect(data: sub)
-            if let py = info.pyMajor { return py }
+    private func parseRenpyVersionTuple(in text: String) -> String? {
+        let patterns = [
+            #"version_tuple\s*=\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)"#,
+            #"(?:^|\b)version\s*=\s*u?['"](\d+)\.(\d+)\.(\d+)"#,
+        ]
+        for pattern in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines]),
+               let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+               match.numberOfRanges >= 4,
+               let r1 = Range(match.range(at: 1), in: text),
+               let r2 = Range(match.range(at: 2), in: text),
+               let r3 = Range(match.range(at: 3), in: text)
+            {
+                return "\(text[r1]).\(text[r2]).\(text[r3])"
+            }
         }
-        return scan.pyMajor
+        return nil
+    }
+
+    private func scanDirectoryRpaForRpc2(at url: URL, maxScanBytes: Int = 64 * 1024 * 1024) -> Int? {
+        guard let fh = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? fh.close() }
+
+        var window = Data()
+        var scanned = 0
+        let chunkCap = 256 * 1024
+        let windowCap = 1024 * 1024
+
+        while scanned < maxScanBytes {
+            guard let chunk = try? fh.read(upToCount: chunkCap), !chunk.isEmpty else { break }
+            scanned += chunk.count
+            window.append(chunk)
+
+            if let range = window.range(of: RpycInspector.rpc2Magic) {
+                if window.count - range.lowerBound >= RpycInspector.rpc2HeaderSize {
+                    let slice = window.subdata(in: range.lowerBound..<window.count)
+                    let info = RpycInspector.inspect(data: slice)
+                    if let py = info.pyMajor { return py }
+                }
+                if range.lowerBound > 0 && window.count > windowCap {
+                    window.removeSubrange(0..<range.lowerBound)
+                }
+            } else if window.count > 64 {
+                window.removeSubrange(0..<(window.count - 64))
+            }
+        }
+        return nil
     }
 
     private func findContentPrefix(names: [String], forcedSource: GameSourceType?) -> (String, GameSourceType, Bool) {

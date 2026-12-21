@@ -43,7 +43,7 @@ _VERSION_TUPLE_RE = re.compile(
     r"version_tuple\s*=\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)"
 )
 _VERSION_STR_RE = re.compile(
-    r"""(?:^|\b)version\s*=\s*['"](\d+\.\d+\.\d+)""", re.MULTILINE
+    r"""(?:^|\b)version\s*=\s*u?['"](\d+\.\d+\.\d+)""", re.MULTILINE
 )
 _SEMVER_RE = re.compile(r"\b(\d+\.\d+\.\d+)\b")
 _SCRIPT_VERSION_RE = re.compile(r"^\s*(\d+)\s*$")
