@@ -30,7 +30,7 @@ public final class Ren2iOSLauncher: NSObject {
         }
         window.windowLevel = UIWindow.Level.normal + 1
         window.backgroundColor = UIColor(red: 0.06, green: 0.07, blue: 0.10, alpha: 1.0)
-        window.rootViewController = UIHostingController(rootView: LibraryView())
+        window.rootViewController = UIHostingController(rootView: MainHostRootView())
         window.makeKeyAndVisible()
         self.launcherWindow = window
 

@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 struct DiagnosticsView: View {
-    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = CatalogStore.shared
+    @ObservedObject private var appearance = AppearanceSettings.shared
 
     @State private var report: ProvisioningDiagnosticReport?
     @State private var copiedBadge = false
@@ -27,6 +27,17 @@ struct DiagnosticsView: View {
     var body: some View {
         NavigationView {
             List {
+#if !REN2IOS_LEGACY && compiler(>=6.2)
+                if #available(iOS 26.0, *) {
+                    Section(
+                        header: Text("Оформление"),
+                        footer: Text("Использует стиль Liquid Glass на iOS 26+.")
+                    ) {
+                        Toggle("Liquid Glass", isOn: $appearance.liquidGlassEnabled)
+                    }
+                }
+#endif
+
                 Section(header: Text("Хост Ren2iOS")) {
                     row("Bundle ID", bundleId)
                     row("Ren'Py", engineVersion)
@@ -104,13 +115,8 @@ struct DiagnosticsView: View {
                     }
                 }
             }
-            .navigationTitle("Диагностика")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Закрыть") { dismiss() }
-                }
-            }
+            .navigationTitle("Настройки")
+            .navigationBarTitleDisplayMode(.large)
             .onAppear {
                 report = ProvisioningInspector.inspect()
             }
@@ -120,6 +126,7 @@ struct DiagnosticsView: View {
                 Text("Лог игры скопирован в буфер обмена.")
             }
         }
+        .navigationViewStyle(.stack)
         .preferredColorScheme(.dark)
     }
 

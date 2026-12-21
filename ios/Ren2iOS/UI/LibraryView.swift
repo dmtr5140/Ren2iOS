@@ -1,13 +1,102 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct LibraryView: View {
+struct MainHostRootView: View {
     @ObservedObject private var lockManager = AppLockManager.shared
+    @ObservedObject private var store = CatalogStore.shared
+    @ObservedObject private var appearance = AppearanceSettings.shared
+
+    @State private var selectedTab: Int = 0
+
+    var body: some View {
+        Group {
+            if !lockManager.isUnlocked {
+                LockOverlayView(lockManager: lockManager)
+            } else {
+                authenticatedTabs
+                    .onAppear {
+                        store.load()
+                    }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    @ViewBuilder
+    private var authenticatedTabs: some View {
+#if !REN2IOS_LEGACY && compiler(>=6.2)
+        if #available(iOS 26.0, *), !appearance.liquidGlassEnabled {
+            classicTabFallback
+        } else {
+            nativeTabView
+        }
+#else
+        nativeTabView
+#endif
+    }
+
+    private var nativeTabView: some View {
+        TabView(selection: $selectedTab) {
+            LibraryView()
+                .tabItem {
+                    Label("Игры", systemImage: "gamecontroller.fill")
+                }
+                .tag(0)
+
+            DiagnosticsView()
+                .tabItem {
+                    Label("Настройки", systemImage: "gearshape.fill")
+                }
+                .tag(1)
+        }
+    }
+
+    private var classicTabFallback: some View {
+        VStack(spacing: 0) {
+            Group {
+                if selectedTab == 0 {
+                    LibraryView()
+                } else {
+                    DiagnosticsView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider()
+                .background(Color.white.opacity(0.14))
+
+            HStack(spacing: 0) {
+                classicTabButton(index: 0, title: "Игры", icon: "gamecontroller.fill")
+                classicTabButton(index: 1, title: "Настройки", icon: "gearshape.fill")
+            }
+            .padding(.top, 8)
+            .padding(.bottom, 6)
+            .background(Color(red: 0.08, green: 0.09, blue: 0.13))
+        }
+    }
+
+    private func classicTabButton(index: Int, title: String, icon: String) -> some View {
+        let isActive = selectedTab == index
+        return Button {
+            selectedTab = index
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 19, weight: .medium))
+                Text(title)
+                    .font(.caption2.weight(.medium))
+            }
+            .foregroundColor(isActive ? Color(red: 0.45, green: 0.50, blue: 0.98) : Color.white.opacity(0.55))
+            .frame(maxWidth: .infinity)
+        }
+    }
+}
+
+struct LibraryView: View {
     @ObservedObject private var store = CatalogStore.shared
 
     @State private var showFilePicker = false
     @State private var showFolderPicker = false
-    @State private var showDiagnostics = false
     @State private var settingsGame: GameEntry?
     @State private var renameTarget: GameEntry?
     @State private var renameText = ""
@@ -40,108 +129,91 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        Group {
-            if !lockManager.isUnlocked {
-                LockOverlayView(lockManager: lockManager)
-            } else {
-                NavigationView {
-                    ZStack {
-                        Color(red: 0.06, green: 0.07, blue: 0.10)
-                            .ignoresSafeArea()
+        NavigationView {
+            ZStack {
+                Color(red: 0.06, green: 0.07, blue: 0.10)
+                    .ignoresSafeArea()
 
-                        VStack(spacing: 0) {
-                            if isImporting {
-                                importProgressBanner
-                            }
+                VStack(spacing: 0) {
+                    if isImporting {
+                        importProgressBanner
+                    }
 
-                            if store.games.isEmpty && !isImporting {
-                                emptyStateView
-                            } else {
-                                ScrollView {
-                                    LazyVGrid(columns: columns, spacing: 14) {
-                                        ForEach(store.games) { game in
-                                            GameCardView(game: game)
-                                                .onTapGesture {
-                                                    Ren2iOSLauncher.shared.launch(game: game)
-                                                }
-                                                .contextMenu {
+                    if store.games.isEmpty && !isImporting {
+                        emptyStateView
+                    } else {
+                        ScrollView {
+                            LazyVGrid(columns: columns, spacing: 14) {
+                                ForEach(store.games) { game in
+                                    GameCardView(game: game)
+                                        .onTapGesture {
+                                            Ren2iOSLauncher.shared.launch(game: game)
+                                        }
+                                        .contextMenu {
+                                            Button {
+                                                renameTarget = game
+                                                renameText = game.title
+                                            } label: {
+                                                Label("Переименовать", systemImage: "pencil")
+                                            }
+
+                                            Button {
+                                                settingsGame = game
+                                            } label: {
+                                                Label("Настройки / Обложка", systemImage: "slider.horizontal.3")
+                                            }
+
+                                            Menu("Клавиатура") {
+                                                ForEach(KeyboardMode.allCases) { mode in
                                                     Button {
-                                                        renameTarget = game
-                                                        renameText = game.title
+                                                        try? store.setKeyboardMode(id: game.id, mode: mode)
                                                     } label: {
-                                                        Label("Переименовать", systemImage: "pencil")
-                                                    }
-
-                                                    Button {
-                                                        settingsGame = game
-                                                    } label: {
-                                                        Label("Настройки / Обложка", systemImage: "slider.horizontal.3")
-                                                    }
-
-                                                    Menu("Клавиатура") {
-                                                        ForEach(KeyboardMode.allCases) { mode in
-                                                            Button {
-                                                                try? store.setKeyboardMode(id: game.id, mode: mode)
-                                                            } label: {
-                                                                if game.keyboardMode == mode {
-                                                                    Label(mode.displayName, systemImage: "checkmark")
-                                                                } else {
-                                                                    Text(mode.displayName)
-                                                                }
-                                                            }
+                                                        if game.keyboardMode == mode {
+                                                            Label(mode.displayName, systemImage: "checkmark")
+                                                        } else {
+                                                            Text(mode.displayName)
                                                         }
                                                     }
-
-                                                    Button(role: .destructive) {
-                                                        try? store.deleteGame(id: game.id)
-                                                    } label: {
-                                                        Label("Удалить", systemImage: "trash")
-                                                    }
                                                 }
+                                            }
+
+                                            Button(role: .destructive) {
+                                                try? store.deleteGame(id: game.id)
+                                            } label: {
+                                                Label("Удалить", systemImage: "trash")
+                                            }
                                         }
-                                    }
-                                    .padding(16)
                                 }
                             }
-                        }
-                    }
-                    .navigationTitle(appDisplayTitle)
-                    .navigationBarTitleDisplayMode(.large)
-                    .toolbar {
-                        ToolbarItem(placement: .navigationBarLeading) {
-                            Button {
-                                showDiagnostics = true
-                            } label: {
-                                Image(systemName: "gearshape")
-                            }
-                        }
-                        ToolbarItem(placement: .navigationBarTrailing) {
-                            Menu {
-                                Button {
-                                    showFilePicker = true
-                                } label: {
-                                    Label("Импорт файла (.apk / .zip)", systemImage: "doc.zipper")
-                                }
-                                Button {
-                                    showFolderPicker = true
-                                } label: {
-                                    Label("Импорт папки", systemImage: "folder")
-                                }
-                            } label: {
-                                Image(systemName: "plus")
-                                    .font(.title3.weight(.semibold))
-                            }
-                            .disabled(isImporting)
+                            .padding(16)
                         }
                     }
                 }
-                .navigationViewStyle(.stack)
-                .onAppear {
-                    store.load()
+            }
+            .navigationTitle(appDisplayTitle)
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Menu {
+                        Button {
+                            showFilePicker = true
+                        } label: {
+                            Label("Импорт файла (.apk / .zip)", systemImage: "doc.zipper")
+                        }
+                        Button {
+                            showFolderPicker = true
+                        } label: {
+                            Label("Импорт папки", systemImage: "folder")
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.title3.weight(.semibold))
+                    }
+                    .disabled(isImporting)
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .navigationViewStyle(.stack)
         .sheet(isPresented: $showFilePicker) {
             DocumentPickerWrapper(types: supportedArchiveTypes, asCopy: false) { url in
                 if let url { handlePickedURL(url) }
@@ -156,9 +228,6 @@ struct LibraryView: View {
             GameSettingsSheet(game: game) {
                 settingsGame = nil
             }
-        }
-        .sheet(isPresented: $showDiagnostics) {
-            DiagnosticsView()
         }
         .alert("Несовместимая версия Ren'Py", isPresented: Binding(
             get: { mismatchPrecheck != nil },
