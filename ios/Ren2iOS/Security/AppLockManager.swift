@@ -115,7 +115,7 @@ final class AppLockManager: ObservableObject {
 
     private func makeShieldWindow() -> UIWindow {
         let window: UIWindow
-        if let scene = activeWindowScene() {
+        if let scene = AppLockManager.activeWindowScene() {
             window = UIWindow(windowScene: scene)
         } else {
             window = UIWindow(frame: UIScreen.main.bounds)
@@ -126,12 +126,13 @@ final class AppLockManager: ObservableObject {
         return window
     }
 
-    private func activeWindowScene() -> UIWindowScene? {
-        UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .first {
-                $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive
-            }
-            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    static func activeWindowScene() -> UIWindowScene? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let active = scenes.first(where: {
+            $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive
+        }) {
+            return active
+        }
+        return scenes.first
     }
 }

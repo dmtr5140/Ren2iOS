@@ -71,7 +71,7 @@ final class KeyboardOverlayController: NSObject {
             return
         }
         let win: PassThroughOverlayWindow
-        if let scene = activeWindowScene() {
+        if let scene = AppLockManager.activeWindowScene() {
             win = PassThroughOverlayWindow(windowScene: scene)
         } else {
             win = PassThroughOverlayWindow(frame: UIScreen.main.bounds)
@@ -93,14 +93,6 @@ final class KeyboardOverlayController: NSObject {
         self.window = win
     }
 
-    private func activeWindowScene() -> UIWindowScene? {
-        UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .first {
-                $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive
-            }
-            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-    }
 }
 
 private final class OverlayContainerViewController: UIViewController {
