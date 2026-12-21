@@ -1,0 +1,80 @@
+#include "SDLKeyBridge.h"
+#include <string.h>
+
+#if REN2IOS_SDL_MAJOR == 3
+#include <SDL3/SDL.h>
+
+static Uint32 ren2ios_active_window_id(void) {
+    SDL_Window *win = SDL_GetKeyboardFocus();
+    if (win) {
+        return SDL_GetWindowID(win);
+    }
+    int count = 0;
+    SDL_Window **wins = SDL_GetWindows(&count);
+    Uint32 wid = 0;
+    if (wins && count > 0 && wins[0]) {
+        wid = SDL_GetWindowID(wins[0]);
+    }
+    if (wins) {
+        SDL_free(wins);
+    }
+    return wid;
+}
+
+void ren2ios_sdl_send_key(int scancode, int keycode, int modifiers, int is_down) {
+    SDL_Event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = is_down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    ev.key.type = ev.type;
+    ev.key.windowID = ren2ios_active_window_id();
+    ev.key.scancode = (SDL_Scancode)scancode;
+    ev.key.key = (SDL_Keycode)keycode;
+    ev.key.mod = (SDL_Keymod)modifiers;
+    ev.key.down = is_down ? true : false;
+    ev.key.repeat = false;
+    SDL_PushEvent(&ev);
+}
+
+void ren2ios_sdl_show_system_keyboard(void) {
+    SDL_Window *win = SDL_GetKeyboardFocus();
+    if (win) {
+        SDL_StartTextInput(win);
+        return;
+    }
+    int count = 0;
+    SDL_Window **wins = SDL_GetWindows(&count);
+    if (wins && count > 0 && wins[0]) {
+        SDL_StartTextInput(wins[0]);
+    }
+    if (wins) {
+        SDL_free(wins);
+    }
+}
+
+#else
+#include <SDL.h>
+
+static Uint32 ren2ios_active_window_id(void) {
+    SDL_Window *win = SDL_GetKeyboardFocus();
+    return win ? SDL_GetWindowID(win) : 0;
+}
+
+void ren2ios_sdl_send_key(int scancode, int keycode, int modifiers, int is_down) {
+    SDL_Event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = is_down ? SDL_KEYDOWN : SDL_KEYUP;
+    ev.key.type = ev.type;
+    ev.key.windowID = ren2ios_active_window_id();
+    ev.key.state = is_down ? SDL_PRESSED : SDL_RELEASED;
+    ev.key.repeat = 0;
+    ev.key.keysym.scancode = (SDL_Scancode)scancode;
+    ev.key.keysym.sym = (SDL_Keycode)keycode;
+    ev.key.keysym.mod = (Uint16)modifiers;
+    SDL_PushEvent(&ev);
+}
+
+void ren2ios_sdl_show_system_keyboard(void) {
+    SDL_StartTextInput();
+}
+
+#endif

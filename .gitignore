@@ -1,0 +1,10 @@
+.cache/
+.venv/
+dist/
+build/
+__pycache__/
+*.pyc
+*.ipa
+*.xcarchive
+*.DS_Store
+.pytest_cache/
