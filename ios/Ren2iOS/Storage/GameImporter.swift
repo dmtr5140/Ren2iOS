@@ -385,77 +385,95 @@ final class GameImporter {
         (Bundle.main.object(forInfoDictionaryKey: "Ren2iOSPythonMajor") as? Int) ?? 3
     }
 
-    func precheck(url: URL) throws -> ImportPrecheckResult {
+    private func coordinateRead<T>(url: URL, _ body: (URL) throws -> T) throws -> T {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
 
+        let coordinator = NSFileCoordinator()
+        var coordError: NSError?
+        var result: Result<T, Error>?
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordError) { coordinatedURL in
+            result = Result { try body(coordinatedURL) }
+        }
+        if let coordError {
+            throw coordError
+        }
+        if let result {
+            return try result.get()
+        }
+        throw GameImportError.invalidArchive("Не удалось получить доступ к файлу")
+    }
+
+    func precheck(url: URL) throws -> ImportPrecheckResult {
         let ext = url.pathExtension.lowercased()
         if ext == "7z" {
             throw GameImportError.unsupported7z
         }
 
-        var isDirObj: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirObj) else {
-            throw GameImportError.invalidArchive("Файл не найден")
-        }
+        return try coordinateRead(url: url) { coordinatedURL in
+            var isDirObj: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: coordinatedURL.path, isDirectory: &isDirObj) else {
+                throw GameImportError.invalidArchive("Файл не найден")
+            }
 
-        if isDirObj.boolValue {
-            return try precheckDirectory(url)
-        }
+            if isDirObj.boolValue {
+                return try precheckDirectory(coordinatedURL, originalURL: url)
+            }
 
-        let reader = try StreamingZipReader(url: url)
-        let names = reader.entries.filter { !$0.isDirectory }.map { $0.name.replacingOccurrences(of: "\\", with: "/") }
+            let reader = try StreamingZipReader(url: coordinatedURL)
+            let names = reader.entries.filter { !$0.isDirectory }.map { $0.name.replacingOccurrences(of: "\\", with: "/") }
 
-        // Handle .xapk / .apks wrapper containing base.apk
-        if (ext == "xapk" || ext == "apks") || names.contains(where: { $0.lowercased().hasSuffix(".apk") }) {
-            if let baseApk = reader.entries.first(where: { $0.name.lowercased().hasSuffix("base.apk") })
-                ?? reader.entries.first(where: { $0.name.lowercased().hasSuffix(".apk") })
-            {
-                let tempApk = FileManager.default.temporaryDirectory.appendingPathComponent("precheck-\(UUID().uuidString).apk")
-                defer { try? FileManager.default.removeItem(at: tempApk) }
-                try reader.extractEntry(baseApk, to: tempApk)
-                let innerReader = try StreamingZipReader(url: tempApk)
-                let innerNames = innerReader.entries.filter { !$0.isDirectory }.map { $0.name.replacingOccurrences(of: "\\", with: "/") }
-                return buildPrecheck(
-                    sourceURL: url,
-                    isDirectory: false,
-                    names: innerNames,
-                    forcedSource: .apk,
-                    readFile: { name in
-                        guard let e = innerReader.entries.first(where: { $0.name.replacingOccurrences(of: "\\", with: "/") == name }) else {
-                            return nil
+            // Handle .xapk / .apks wrapper containing base.apk
+            if (ext == "xapk" || ext == "apks") || names.contains(where: { $0.lowercased().hasSuffix(".apk") }) {
+                if let baseApk = reader.entries.first(where: { $0.name.lowercased().hasSuffix("base.apk") })
+                    ?? reader.entries.first(where: { $0.name.lowercased().hasSuffix(".apk") })
+                {
+                    let tempApk = FileManager.default.temporaryDirectory.appendingPathComponent("precheck-\(UUID().uuidString).apk")
+                    defer { try? FileManager.default.removeItem(at: tempApk) }
+                    try reader.extractEntry(baseApk, to: tempApk)
+                    let innerReader = try StreamingZipReader(url: tempApk)
+                    let innerNames = innerReader.entries.filter { !$0.isDirectory }.map { $0.name.replacingOccurrences(of: "\\", with: "/") }
+                    return buildPrecheck(
+                        sourceURL: url,
+                        isDirectory: false,
+                        names: innerNames,
+                        forcedSource: .apk,
+                        readFile: { name in
+                            guard let e = innerReader.entries.first(where: { $0.name.replacingOccurrences(of: "\\", with: "/") == name }) else {
+                                return nil
+                            }
+                            return try? innerReader.readEntryData(e, maxBytes: 16 * 1024 * 1024)
+                        },
+                        scanRpa: { name in
+                            guard let e = innerReader.entries.first(where: { $0.name.lowercased() == name.lowercased() || $0.name.replacingOccurrences(of: "\\", with: "/") == name }) else {
+                                return nil
+                            }
+                            return innerReader.scanEntryForRpc2(e)
                         }
-                        return try? innerReader.readEntryData(e, maxBytes: 16 * 1024 * 1024)
-                    },
-                    scanRpa: { name in
-                        guard let e = innerReader.entries.first(where: { $0.name.replacingOccurrences(of: "\\", with: "/") == name }) else {
-                            return nil
-                        }
-                        return innerReader.scanEntryForRpc2(e)
+                    )
+                }
+            }
+
+            let forcedSource: GameSourceType? = (ext == "apk" || names.contains("AndroidManifest.xml")) ? .apk : nil
+            return buildPrecheck(
+                sourceURL: url,
+                isDirectory: false,
+                names: names,
+                forcedSource: forcedSource,
+                readFile: { name in
+                    guard let e = reader.entries.first(where: { $0.name.replacingOccurrences(of: "\\", with: "/") == name }) else {
+                        return nil
                     }
-                )
-            }
+                    return try? reader.readEntryData(e, maxBytes: 16 * 1024 * 1024)
+                },
+                scanRpa: { name in
+                    guard let e = reader.entries.first(where: { $0.name.replacingOccurrences(of: "\\", with: "/") == name }) else {
+                        return nil
+                    }
+                    return reader.scanEntryForRpc2(e)
+                }
+            )
         }
-
-        let forcedSource: GameSourceType? = (ext == "apk" || names.contains("AndroidManifest.xml")) ? .apk : nil
-        return buildPrecheck(
-            sourceURL: url,
-            isDirectory: false,
-            names: names,
-            forcedSource: forcedSource,
-            readFile: { name in
-                guard let e = reader.entries.first(where: { $0.name.replacingOccurrences(of: "\\", with: "/") == name }) else {
-                    return nil
-                }
-                return try? reader.readEntryData(e, maxBytes: 16 * 1024 * 1024)
-            },
-            scanRpa: { name in
-                guard let e = reader.entries.first(where: { $0.name.replacingOccurrences(of: "\\", with: "/") == name }) else {
-                    return nil
-                }
-                return reader.scanEntryForRpc2(e)
-            }
-        )
     }
 
     func importGame(
@@ -479,26 +497,24 @@ final class GameImporter {
         }
 
         do {
-            let accessed = precheck.sourceURL.startAccessingSecurityScopedResource()
-            defer { if accessed { precheck.sourceURL.stopAccessingSecurityScopedResource() } }
-
-            var coverData: Data?
-            if precheck.isDirectory {
-                coverData = try importDirectory(
-                    from: precheck.sourceURL,
-                    to: gameDir,
-                    prefix: precheck.contentPrefix,
-                    stripX: precheck.stripXPrefix,
-                    progressHandler: progressHandler
-                )
-            } else {
-                coverData = try importArchive(
-                    from: precheck.sourceURL,
-                    to: gameDir,
-                    prefix: precheck.contentPrefix,
-                    stripX: precheck.stripXPrefix,
-                    progressHandler: progressHandler
-                )
+            let coverData: Data? = try coordinateRead(url: precheck.sourceURL) { coordinatedURL in
+                if precheck.isDirectory {
+                    return try importDirectory(
+                        from: coordinatedURL,
+                        to: gameDir,
+                        prefix: precheck.contentPrefix,
+                        stripX: precheck.stripXPrefix,
+                        progressHandler: progressHandler
+                    )
+                } else {
+                    return try importArchive(
+                        from: coordinatedURL,
+                        to: gameDir,
+                        prefix: precheck.contentPrefix,
+                        stripX: precheck.stripXPrefix,
+                        progressHandler: progressHandler
+                    )
+                }
             }
 
             store.applyProtectionRecursively(at: containerURL)
@@ -529,7 +545,7 @@ final class GameImporter {
 
     // MARK: - Private Helpers
 
-    private func precheckDirectory(_ dirURL: URL) throws -> ImportPrecheckResult {
+    private func precheckDirectory(_ dirURL: URL, originalURL: URL) throws -> ImportPrecheckResult {
         let fm = FileManager.default
         guard let enumerator = fm.enumerator(
             at: dirURL,
@@ -552,7 +568,7 @@ final class GameImporter {
             }
         }
         return buildPrecheck(
-            sourceURL: dirURL,
+            sourceURL: originalURL,
             isDirectory: true,
             names: relPaths,
             forcedSource: nil,

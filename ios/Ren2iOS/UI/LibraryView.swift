@@ -92,22 +92,28 @@ struct MainHostRootView: View {
     }
 }
 
+private enum LibraryAlertItem: Identifiable {
+    case mismatch(ImportPrecheckResult)
+    case error(String)
+
+    var id: String {
+        switch self {
+        case .mismatch(let pre): return "mismatch-\(pre.sourceURL.path)"
+        case .error(let msg): return "err-\(msg)"
+        }
+    }
+}
+
 struct LibraryView: View {
     @ObservedObject private var store = CatalogStore.shared
 
-    @State private var showFilePicker = false
-    @State private var showFolderPicker = false
-    @State private var pendingPickedURL: URL?
     @State private var settingsGame: GameEntry?
-    @State private var renameTarget: GameEntry?
-    @State private var renameText = ""
 
     @State private var isImporting = false
     @State private var importProgress: Double = 0
     @State private var importStatus: String = ""
 
-    @State private var mismatchPrecheck: ImportPrecheckResult?
-    @State private var alertMessage: String?
+    @State private var activeAlert: LibraryAlertItem?
 
     private let columns = [
         GridItem(.flexible(), spacing: 14),
@@ -119,13 +125,12 @@ struct LibraryView: View {
     }
 
     private var supportedArchiveTypes: [UTType] {
-        var types: [UTType] = [.zip, .archive]
+        var types: [UTType] = [.zip, .archive, .data]
         for ext in ["apk", "xapk", "apks", "obb"] {
             if let ut = UTType(filenameExtension: ext) {
                 types.append(ut)
             }
         }
-        types.append(.item)
         return types
     }
 
@@ -152,8 +157,11 @@ struct LibraryView: View {
                                         }
                                         .contextMenu {
                                             Button {
-                                                renameTarget = game
-                                                renameText = game.title
+                                                NativePickerPresenter.shared.promptRename(currentTitle: game.title) { newName in
+                                                    if let newName {
+                                                        try? store.renameGame(id: game.id, newTitle: newName)
+                                                    }
+                                                }
                                             } label: {
                                                 Label("Переименовать", systemImage: "pencil")
                                             }
@@ -197,12 +205,16 @@ struct LibraryView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
                         Button {
-                            showFilePicker = true
+                            NativePickerPresenter.shared.pickFiles(types: supportedArchiveTypes, asCopy: false) { url in
+                                if let url { handlePickedURL(url) }
+                            }
                         } label: {
                             Label("Импорт файла (.apk / .zip)", systemImage: "doc.zipper")
                         }
                         Button {
-                            showFolderPicker = true
+                            NativePickerPresenter.shared.pickFiles(types: [.folder], asCopy: false) { url in
+                                if let url { handlePickedURL(url) }
+                            }
                         } label: {
                             Label("Импорт папки", systemImage: "folder")
                         }
@@ -215,70 +227,29 @@ struct LibraryView: View {
             }
         }
         .navigationViewStyle(.stack)
-        .sheet(isPresented: $showFilePicker, onDismiss: {
-            if let url = pendingPickedURL {
-                pendingPickedURL = nil
-                handlePickedURL(url)
-            }
-        }) {
-            DocumentPickerWrapper(types: supportedArchiveTypes, asCopy: false) { url in
-                pendingPickedURL = url
-            }
-        }
-        .sheet(isPresented: $showFolderPicker, onDismiss: {
-            if let url = pendingPickedURL {
-                pendingPickedURL = nil
-                handlePickedURL(url)
-            }
-        }) {
-            DocumentPickerWrapper(types: [.folder], asCopy: false) { url in
-                pendingPickedURL = url
-            }
-        }
         .sheet(item: $settingsGame) { game in
             GameSettingsSheet(game: game) {
                 settingsGame = nil
             }
         }
-        .alert(
-            mismatchPrecheck?.mismatchAlertTitle ?? "Несовместимая версия Ren'Py",
-            isPresented: Binding(
-                get: { mismatchPrecheck != nil },
-                set: { if !$0 { mismatchPrecheck = nil } }
-            )
-        ) {
-            Button("Отмена", role: .cancel) {
-                mismatchPrecheck = nil
+        .alert(item: $activeAlert) { item in
+            switch item {
+            case .mismatch(let pre):
+                return Alert(
+                    title: Text(pre.mismatchAlertTitle),
+                    message: Text(pre.mismatchWarningMessage),
+                    primaryButton: .default(Text("Всё равно импортировать")) {
+                        startImport(precheck: pre)
+                    },
+                    secondaryButton: .cancel(Text("Отмена"))
+                )
+            case .error(let msg):
+                return Alert(
+                    title: Text("Ошибка"),
+                    message: Text(msg),
+                    dismissButton: .cancel(Text("ОК"))
+                )
             }
-            Button("Всё равно импортировать") {
-                if let pre = mismatchPrecheck {
-                    mismatchPrecheck = nil
-                    startImport(precheck: pre)
-                }
-            }
-        } message: {
-            Text(mismatchPrecheck?.mismatchWarningMessage ?? "")
-        }
-        .alert("Переименовать", isPresented: Binding(
-            get: { renameTarget != nil },
-            set: { if !$0 { renameTarget = nil } }
-        )) {
-            TextField("Название", text: $renameText)
-            Button("Отмена", role: .cancel) { renameTarget = nil }
-            Button("Сохранить") {
-                if let target = renameTarget {
-                    try? store.renameGame(id: target.id, newTitle: renameText)
-                }
-                renameTarget = nil
-            }
-        }
-        .alert("Ошибка", isPresented: Binding(
-            get: { alertMessage != nil },
-            set: { if !$0 { alertMessage = nil } }
-        )) {
-            Button("ОК", role: .cancel) { alertMessage = nil }
-        } message: {
-            Text(alertMessage ?? "")
         }
     }
 
@@ -334,7 +305,7 @@ struct LibraryView: View {
                 await MainActor.run {
                     if pre.isMismatch {
                         self.isImporting = false
-                        self.mismatchPrecheck = pre
+                        self.activeAlert = .mismatch(pre)
                     } else {
                         self.startImport(precheck: pre)
                     }
@@ -342,7 +313,7 @@ struct LibraryView: View {
             } catch {
                 await MainActor.run {
                     self.isImporting = false
-                    self.alertMessage = error.localizedDescription
+                    self.activeAlert = .error(error.localizedDescription)
                 }
             }
         }
@@ -367,7 +338,7 @@ struct LibraryView: View {
             } catch {
                 await MainActor.run {
                     self.isImporting = false
-                    self.alertMessage = error.localizedDescription
+                    self.activeAlert = .error(error.localizedDescription)
                 }
             }
         }
