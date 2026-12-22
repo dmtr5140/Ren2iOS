@@ -57,6 +57,7 @@ def test_patch_base_main_py_shortens_main_file_and_preserves_renpy_base() -> Non
         patched = main_py.read_text(encoding="utf-8")
         assert patched.count('"/ren2ios_main.py"') == 3
         assert patched.count("RENPY_HOST_GAMEDIR") == 1
+        assert "_ren2ios_py2_compile" in patched
         ast.parse(patched, filename=str(main_py))
 
         captured = {}

@@ -70,10 +70,38 @@ _ARGV_SHORT_HOOK = (
     '        main_mod = sys.modules.get("__main__")\n'
     '        if main_mod is not None:\n'
     '            main_mod.__file__ = "/ren2ios_main.py"\n'
-    '        sys.modules[__name__].__file__ = "/ren2ios_main.py"'
+    '        sys.modules[__name__].__file__ = "/ren2ios_main.py"\n'
+    '        if sys.version_info[0] < 3:\n'
+    '            # RenPyImporter (Py2) decodes game/python-packages/*.py to unicode before compile(),\n'
+    '            # which raises SyntaxError on `# -*- coding: ... -*-` headers.\n'
+    '            import __builtin__\n'
+    '            import re as _re\n'
+    '            _orig_compile = __builtin__.compile\n'
+    '            _unicode_type = type(u"")\n'
+    '            _coding_re = _re.compile(r"coding[:=]\\s*[-\\w.]+")\n'
+    '            def _ren2ios_py2_compile(source, filename, mode, *args, **kwargs):\n'
+    '                try:\n'
+    '                    return _orig_compile(source, filename, mode, *args, **kwargs)\n'
+    '                except SyntaxError as exc:\n'
+    '                    if isinstance(source, _unicode_type) and "encoding declaration" in str(exc):\n'
+    '                        lines = source.splitlines(True)\n'
+    '                        for _i in range(min(2, len(lines))):\n'
+    '                            lines[_i] = _coding_re.sub("ren2ios_enc", lines[_i])\n'
+    '                        return _orig_compile(u"".join(lines), filename, mode, *args, **kwargs)\n'
+    '                    raise\n'
+    '            __builtin__.compile = _ren2ios_py2_compile'
 )
 
 _PREV_HOOKS = (
+    '    host_basedir = os.environ.get("RENPY_HOST_BASEDIR")\n'
+    '    if host_basedir:\n'
+    '        # Shorten argv[0] and __main__.__file__ after renpy_base is resolved so\n'
+    '        # tendo.singleton lockfile names never hit ENAMETOOLONG on deep paths.\n'
+    '        sys.argv = ["/ren2ios_main.py", host_basedir]\n'
+    '        main_mod = sys.modules.get("__main__")\n'
+    '        if main_mod is not None:\n'
+    '            main_mod.__file__ = "/ren2ios_main.py"\n'
+    '        sys.modules[__name__].__file__ = "/ren2ios_main.py"',
     '    host_basedir = os.environ.get("RENPY_HOST_BASEDIR")\n'
     '    if host_basedir:\n'
     '        sys.argv = [sys.argv[0], host_basedir]\n'
@@ -93,7 +121,7 @@ def patch_base_main_py(main_py_path: Path) -> None:
     """Patch base/main.py (Python 2.7 & 3.12 compatible) to honor RENPY_HOST_* env vars."""
     text = main_py_path.read_text(encoding="utf-8")
     if "RENPY_HOST_GAMEDIR" in text:
-        if 'sys.argv = ["/ren2ios_main.py", host_basedir]' in text:
+        if "_ren2ios_py2_compile" in text:
             return
         for prev in _PREV_HOOKS:
             if prev in text:
