@@ -69,6 +69,26 @@ public final class Ren2iOSLauncher: NSObject {
 
         selectedGame = game
 
+        // Keep launcherWindow visible as an opaque black landscape VC until UIWindowScene
+        // actually finishes rotating to landscape, so SDL_CreateWindow starts with landscape bounds.
+        if let win = launcherWindow {
+            win.rootViewController = LandscapeTransitionViewController()
+            win.makeKeyAndVisible()
+        }
+
+        let deadline = Date().addingTimeInterval(0.9)
+        while Date() < deadline {
+            CFRunLoopRunInMode(.defaultMode, 0.02, false)
+            if let ws = AppLockManager.activeWindowScene(),
+               ws.coordinateSpace.bounds.width > ws.coordinateSpace.bounds.height
+            {
+                break
+            }
+            if let win = launcherWindow, win.bounds.width > win.bounds.height {
+                break
+            }
+        }
+
         launcherWindow?.isHidden = true
         launcherWindow?.rootViewController = nil
         launcherWindow = nil
@@ -79,9 +99,22 @@ public final class Ren2iOSLauncher: NSObject {
             }
         }
 
-        // Allow UIKit to commit launcher teardown and landscape geometry before SDL initializes its window.
-        CFRunLoopRunInMode(.defaultMode, 0.12, false)
         CFRunLoopStop(CFRunLoopGetMain())
     }
 
+}
+
+private final class LandscapeTransitionViewController: UIViewController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+    }
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        .landscape
+    }
+
+    override var prefersStatusBarHidden: Bool {
+        true
+    }
 }

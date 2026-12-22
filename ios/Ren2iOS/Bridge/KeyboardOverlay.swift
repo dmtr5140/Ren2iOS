@@ -222,13 +222,6 @@ private final class OverlayContainerViewController: UIViewController {
 private enum KeyboardOverlayHelper {
     static func hideSystemKeyboard() {
         ren2ios_sdl_hide_system_keyboard()
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        for scene in UIApplication.shared.connectedScenes {
-            guard let ws = scene as? UIWindowScene else { continue }
-            for win in ws.windows {
-                win.endEditing(true)
-            }
-        }
     }
 }
 

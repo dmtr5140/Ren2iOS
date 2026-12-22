@@ -11,6 +11,10 @@ import mod_shims  # noqa: E402
 
 
 def test_shims_syntax_and_runtime_imports() -> None:
+    # Never stub stdlib Windows-detection probes like msvcrt/_winapi, or Python's subprocess.py breaks.
+    assert "msvcrt" not in mod_shims.SHIM_MODULES
+    assert "_winapi" not in mod_shims.SHIM_MODULES
+
     ast.parse(mod_shims.SHARED_RUNTIME_CODE, filename="_ren2ios_modshim.py")
     for mod_name, code in mod_shims.SHIM_MODULES.items():
         ast.parse(code, filename=f"{mod_name}.py")

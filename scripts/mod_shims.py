@@ -545,13 +545,6 @@ _shim.install_module("win32api", {"GetSystemMetrics": GetSystemMetrics})
     "win32clipboard": _shim_wrapper('_shim.install_module("win32clipboard")'),
     "win32com": _shim_wrapper('_shim.install_module("win32com")'),
     "pywintypes": _shim_wrapper('_shim.install_module("pywintypes")'),
-    "msvcrt": _shim_wrapper('''
-def kbhit():
-    return False
-def getch():
-    return b""
-_shim.install_module("msvcrt", {"kbhit": kbhit, "getch": getch})
-'''),
     "tkinter": _shim_wrapper('''
 class TclError(Exception):
     pass

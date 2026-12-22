@@ -282,6 +282,33 @@ static void ren2ios_install_orientation_hooks(void) {
                     usingBlock:^(__unused NSNotification *note) {
             ren2ios_apply_landscape_geometry();
         }];
+        [nc addObserverForName:UIKeyboardDidHideNotification
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(__unused NSNotification *note) {
+            if (!gRen2iOSLandscapeLocked) {
+                return;
+            }
+            ren2ios_apply_landscape_geometry();
+            dispatch_async(dispatch_get_main_queue(), ^{
+                for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+                    if (![scene isKindOfClass:[UIWindowScene class]]) {
+                        continue;
+                    }
+                    UIWindowScene *ws = (UIWindowScene *)scene;
+                    for (UIWindow *win in ws.windows) {
+                        if (win.windowLevel == UIWindowLevelNormal && !win.isHidden && win.rootViewController) {
+                            UIView *v = win.rootViewController.view;
+                            if (v && !CGRectEqualToRect(v.frame, win.bounds)) {
+                                v.frame = win.bounds;
+                            }
+                            [v setNeedsLayout];
+                            [v layoutIfNeeded];
+                        }
+                    }
+                }
+            });
+        }];
     });
 }
 
