@@ -21,6 +21,7 @@ struct PrivacyShieldView: View {
 /// Lock gate displayed before catalog decryption.
 struct LockOverlayView: View {
     @ObservedObject var lockManager: AppLockManager
+    @ObservedObject private var l10n = LocalizationManager.shared
 
     var body: some View {
         ZStack {
@@ -36,7 +37,7 @@ struct LockOverlayView: View {
                     Text("Ren2iOS")
                         .font(.title2.bold())
                         .foregroundColor(.white)
-                    Text("Каталог зашифрован. Подтвердите доступ.")
+                    Text(l10n.t("Каталог зашифрован. Подтвердите доступ.", "Catalog is encrypted. Authenticate to continue."))
                         .font(.subheadline)
                         .foregroundColor(Color.white.opacity(0.65))
                         .multilineTextAlignment(.center)
@@ -55,7 +56,11 @@ struct LockOverlayView: View {
                 }) {
                     HStack(spacing: 8) {
                         Image(systemName: "faceid")
-                        Text(lockManager.isAuthenticating ? "Проверка..." : "Разблокировать")
+                        Text(
+                            lockManager.isAuthenticating
+                                ? l10n.t("Проверка...", "Verifying...")
+                                : l10n.t("Разблокировать", "Unlock")
+                        )
                             .fontWeight(.semibold)
                     }
                     .padding(.horizontal, 24)

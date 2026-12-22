@@ -63,13 +63,17 @@ final class AppLockManager: ObservableObject {
         }
     }
 
-    func authenticate(reason: String = "Разблокировать библиотеку Ren2iOS") {
+    func authenticate(reason: String? = nil) {
         guard !isAuthenticating else { return }
         isAuthenticating = true
         authError = nil
 
+        let resolvedReason = reason ?? LocalizationManager.translateSync(
+            "Разблокировать библиотеку Ren2iOS",
+            "Unlock Ren2iOS Library"
+        )
         let context = LAContext()
-        context.localizedFallbackTitle = "Код-пароль"
+        context.localizedFallbackTitle = LocalizationManager.translateSync("Код-пароль", "Passcode")
 
         var policyError: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &policyError) else {
@@ -80,11 +84,14 @@ final class AppLockManager: ObservableObject {
                 return
             }
             isAuthenticating = false
-            authError = policyError?.localizedDescription ?? "Биометрия и код-пароль недоступны"
+            authError = policyError?.localizedDescription ?? LocalizationManager.translateSync(
+                "Биометрия и код-пароль недоступны",
+                "Biometrics and passcode are unavailable"
+            )
             return
         }
 
-        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { [weak self] success, error in
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: resolvedReason) { [weak self] success, error in
             Task { @MainActor in
                 guard let self else { return }
                 self.isAuthenticating = false
@@ -93,7 +100,10 @@ final class AppLockManager: ObservableObject {
                     self.authError = nil
                 } else {
                     self.isUnlocked = false
-                    self.authError = error?.localizedDescription ?? "Аутентификация отменена"
+                    self.authError = error?.localizedDescription ?? LocalizationManager.translateSync(
+                        "Аутентификация отменена",
+                        "Authentication cancelled"
+                    )
                 }
             }
         }

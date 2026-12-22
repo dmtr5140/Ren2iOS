@@ -155,6 +155,19 @@ def patch_info_plist(
     else:
         plist.pop("UIDesignRequiresCompatibility", None)
 
+    if "UIApplicationSceneManifest" not in plist:
+        plist["UIApplicationSceneManifest"] = {
+            "UIApplicationSupportsMultipleScenes": False,
+            "UISceneConfigurations": {
+                "UIWindowSceneSessionRoleApplication": [
+                    {
+                        "UISceneConfigurationName": "Default Configuration",
+                        "UISceneDelegateClassName": "Ren2iOSSceneDelegate",
+                    }
+                ]
+            },
+        }
+
     _write_bytes_writable(plist_path, plistlib.dumps(plist))
 
 

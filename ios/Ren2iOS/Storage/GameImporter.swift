@@ -13,15 +13,30 @@ enum GameImportError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .securityScopeDenied:
-            return "Нет доступа к выбранному файлу или папке (Security-Scoped access denied)."
+            return LocalizationManager.translateSync(
+                "Нет доступа к выбранному файлу или папке (Security-Scoped access denied).",
+                "No access to the selected file or folder (Security-Scoped access denied)."
+            )
         case .unsupported7z:
-            return "Формат .7z не поддерживается внутри iOS-приложения. Распакуй архив или перепакуй в .zip."
+            return LocalizationManager.translateSync(
+                "Формат .7z не поддерживается внутри iOS-приложения. Распакуй архив или перепакуй в .zip.",
+                ".7z archives are not supported inside the iOS app. Extract it or repackage as .zip."
+            )
         case .invalidArchive(let reason):
-            return "Не удалось прочитать архив: \(reason)"
+            return LocalizationManager.translateSync(
+                "Не удалось прочитать архив: \(reason)",
+                "Failed to read archive: \(reason)"
+            )
         case .zipSlipDetected(let path):
-            return "Обнаружен небезопасный путь в архиве (Zip Slip): \(path)"
+            return LocalizationManager.translateSync(
+                "Обнаружен небезопасный путь в архиве (Zip Slip): \(path)",
+                "Unsafe path detected inside archive (Zip Slip): \(path)"
+            )
         case .noGameContentFound:
-            return "В выбранном источнике не найдены файлы Ren'Py (.rpyc / .rpa / game/)."
+            return LocalizationManager.translateSync(
+                "В выбранном источнике не найдены файлы Ren'Py (.rpyc / .rpa / game/).",
+                "No Ren'Py files (.rpyc / .rpa / game/) were found in the selected source."
+            )
         }
     }
 }
@@ -44,20 +59,29 @@ struct ImportPrecheckResult {
 
     var mismatchAlertTitle: String {
         if detectedPyMajor == 3 && hostPyMajor == 2 {
-            return "Игра слишком новая для Legacy"
+            return LocalizationManager.translateSync("Игра слишком новая для Legacy", "Game Is Too New for Legacy")
         } else if detectedPyMajor == 2 && hostPyMajor == 3 {
-            return "Игра старой версии (Legacy)"
+            return LocalizationManager.translateSync("Игра старой версии (Legacy)", "Older Engine Game (Legacy)")
         }
-        return "Несовместимая версия Ren'Py"
+        return LocalizationManager.translateSync("Несовместимая версия Ren'Py", "Incompatible Ren'Py Version")
     }
 
     var mismatchWarningMessage: String {
         if detectedPyMajor == 3 && hostPyMajor == 2 {
-            return "Эта игра собрана под Ren'Py \(engineHint) (Python 3), а это Ren2iOS Legacy (Ren'Py 7.8.7). Здесь она вылетит — импортируй её в обычный Ren2iOS."
+            return LocalizationManager.translateSync(
+                "Эта игра собрана под Ren'Py \(engineHint) (Python 3), а это Ren2iOS Legacy (Ren'Py 7.8.7). Здесь она вылетит — импортируй её в обычный Ren2iOS.",
+                "This game was built with Ren'Py \(engineHint) (Python 3), while this is Ren2iOS Legacy (Ren'Py 7.8.7). It will crash here — import it into standard Ren2iOS instead."
+            )
         } else if detectedPyMajor == 2 && hostPyMajor == 3 {
-            return "Эта игра собрана под Ren'Py \(engineHint) (Python 2), а это новый Ren2iOS (Ren'Py 8.6.2). Здесь она не запустится — импортируй её в Ren2iOS Legacy."
+            return LocalizationManager.translateSync(
+                "Эта игра собрана под Ren'Py \(engineHint) (Python 2), а это новый Ren2iOS (Ren'Py 8.6.2). Здесь она не запустится — импортируй её в Ren2iOS Legacy.",
+                "This game was built with Ren'Py \(engineHint) (Python 2), while this is modern Ren2iOS (Ren'Py 8.6.2). It will not launch here — import it into Ren2iOS Legacy instead."
+            )
         }
-        return "Версия движка игры может не совпадать с текущим хостом."
+        return LocalizationManager.translateSync(
+            "Версия движка игры может не совпадать с текущим хостом.",
+            "The game's engine version may not match this host."
+        )
     }
 }
 
@@ -403,7 +427,9 @@ final class GameImporter {
         if let result {
             return try result.get()
         }
-        throw GameImportError.invalidArchive("Не удалось получить доступ к файлу")
+        throw GameImportError.invalidArchive(
+            LocalizationManager.translateSync("Не удалось получить доступ к файлу", "Failed to access file")
+        )
     }
 
     func precheck(url: URL) throws -> ImportPrecheckResult {
@@ -415,7 +441,9 @@ final class GameImporter {
         return try coordinateRead(url: url) { coordinatedURL in
             var isDirObj: ObjCBool = false
             guard FileManager.default.fileExists(atPath: coordinatedURL.path, isDirectory: &isDirObj) else {
-                throw GameImportError.invalidArchive("Файл не найден")
+                throw GameImportError.invalidArchive(
+                    LocalizationManager.translateSync("Файл не найден", "File not found")
+                )
             }
 
             if isDirObj.boolValue {
@@ -540,7 +568,7 @@ final class GameImporter {
                 containerBytes: bytes
             )
             try await store.addGame(entry)
-            progressHandler(1.0, "Готово")
+            progressHandler(1.0, LocalizationManager.translateSync("Готово", "Done"))
             return entry
         } catch {
             try? fm.removeItem(at: containerURL)
@@ -557,7 +585,9 @@ final class GameImporter {
             includingPropertiesForKeys: [.isRegularFileKey],
             options: [.skipsHiddenFiles]
         ) else {
-            throw GameImportError.invalidArchive("Не удалось прочитать содержимое папки")
+            throw GameImportError.invalidArchive(
+                LocalizationManager.translateSync("Не удалось прочитать содержимое папки", "Failed to read folder contents")
+            )
         }
         var relPaths: [String] = []
         let basePath = dirURL.standardizedFileURL.path
@@ -787,7 +817,9 @@ final class GameImporter {
             includingPropertiesForKeys: [.isRegularFileKey],
             options: [.skipsHiddenFiles]
         ) else {
-            throw GameImportError.invalidArchive("Ошибка чтения папки")
+            throw GameImportError.invalidArchive(
+                LocalizationManager.translateSync("Ошибка чтения папки", "Failed to read folder")
+            )
         }
 
         let basePath = srcDir.standardizedFileURL.path
@@ -830,7 +862,13 @@ final class GameImporter {
             }
             try fm.copyItem(at: item.0, to: dest)
             if idx % 20 == 0 || idx + 1 == files.count {
-                progressHandler(Double(idx + 1) / Double(files.count), "Копирование \(idx + 1)/\(files.count)...")
+                progressHandler(
+                    Double(idx + 1) / Double(files.count),
+                    LocalizationManager.translateSync(
+                        "Копирование \(idx + 1)/\(files.count)...",
+                        "Copying \(idx + 1)/\(files.count)..."
+                    )
+                )
             }
         }
         return coverCandidate.flatMap { try? Data(contentsOf: $0) }
@@ -855,7 +893,10 @@ final class GameImporter {
             {
                 let tempApk = FileManager.default.temporaryDirectory.appendingPathComponent("import-\(UUID().uuidString).apk")
                 defer { try? FileManager.default.removeItem(at: tempApk) }
-                progressHandler(0.05, "Распаковка контейнера APK...")
+                progressHandler(
+                    0.05,
+                    LocalizationManager.translateSync("Распаковка контейнера APK...", "Unpacking APK container...")
+                )
                 try reader.extractEntry(baseApk, to: tempApk)
                 return try importArchive(
                     from: tempApk,
@@ -897,7 +938,13 @@ final class GameImporter {
             let dest = try safeDestinationURL(gameDir: gameDir, relativePath: pair.1)
             try reader.extractEntry(pair.0, to: dest)
             if idx % 20 == 0 || idx + 1 == matched.count {
-                progressHandler(Double(idx + 1) / Double(matched.count), "Распаковка \(idx + 1)/\(matched.count)...")
+                progressHandler(
+                    Double(idx + 1) / Double(matched.count),
+                    LocalizationManager.translateSync(
+                        "Распаковка \(idx + 1)/\(matched.count)...",
+                        "Extracting \(idx + 1)/\(matched.count)..."
+                    )
+                )
             }
         }
 

@@ -104,7 +104,10 @@ final class NativePickerPresenter: NSObject {
                         }
                     }
                     let msg = dataError?.localizedDescription ?? error?.localizedDescription
-                        ?? "Не удалось прочитать файл из буфера обмена."
+                        ?? LocalizationManager.translateSync(
+                            "Не удалось прочитать файл из буфера обмена.",
+                            "Failed to read file from clipboard."
+                        )
                     DispatchQueue.main.async {
                         completion(.failed(msg))
                     }
@@ -122,7 +125,10 @@ final class NativePickerPresenter: NSObject {
             }
         }
 
-        completion(.failed("В буфере обмена нет файла. В «Файлах» зажмите .zip или .apk, нажмите «Скопировать», затем вернитесь сюда."))
+        completion(.failed(LocalizationManager.translateSync(
+            "В буфере обмена нет файла. В «Файлах» зажмите .zip или .apk, нажмите «Скопировать», затем вернитесь сюда.",
+            "No file in clipboard. In Files, long-press a .zip or .apk, tap Copy, then return here."
+        )))
     }
 
     func pickPhoto(completion: @escaping (Data?) -> Void) {
@@ -143,16 +149,20 @@ final class NativePickerPresenter: NSObject {
     }
 
     func promptRename(currentTitle: String, completion: @escaping (String?) -> Void) {
-        let alert = UIAlertController(title: "Переименовать", message: nil, preferredStyle: .alert)
+        let alert = UIAlertController(
+            title: LocalizationManager.translateSync("Переименовать", "Rename"),
+            message: nil,
+            preferredStyle: .alert
+        )
         alert.addTextField { tf in
             tf.text = currentTitle
-            tf.placeholder = "Название игры"
+            tf.placeholder = LocalizationManager.translateSync("Название игры", "Game title")
             tf.clearButtonMode = .whileEditing
         }
-        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel) { _ in
+        alert.addAction(UIAlertAction(title: LocalizationManager.translateSync("Отмена", "Cancel"), style: .cancel) { _ in
             completion(nil)
         })
-        alert.addAction(UIAlertAction(title: "Сохранить", style: .default) { _ in
+        alert.addAction(UIAlertAction(title: LocalizationManager.translateSync("Сохранить", "Save"), style: .default) { _ in
             let text = alert.textFields?.first?.text
             completion(text)
         })
@@ -173,7 +183,10 @@ final class NativePickerPresenter: NSObject {
         activeCoordinator = coordinator
         presentViewController(picker) { [weak self] in
             self?.activeCoordinator = nil
-            completion(.failed("Не удалось открыть экран выбора файлов."))
+            completion(.failed(LocalizationManager.translateSync(
+                "Не удалось открыть экран выбора файлов.",
+                "Failed to present file picker."
+            )))
         }
     }
 
@@ -269,7 +282,10 @@ final class NativePickerPresenter: NSObject {
             if let first = urls.first {
                 finish(controller: controller, outcome: .picked(first))
             } else {
-                finish(controller: controller, outcome: .failed("Система не передала выбранный файл."))
+                finish(controller: controller, outcome: .failed(LocalizationManager.translateSync(
+                    "Система не передала выбранный файл.",
+                    "System did not return the selected file."
+                )))
             }
         }
 

@@ -22,7 +22,10 @@ enum ProvisioningInspector {
                 provisioningFound: false,
                 applicationGroups: [],
                 groupTests: [],
-                summary: "embedded.mobileprovision не найден (unsigned или симулятор)"
+                summary: LocalizationManager.translateSync(
+                    "embedded.mobileprovision не найден (unsigned или симулятор)",
+                    "embedded.mobileprovision not found (unsigned or simulator)"
+                )
             )
         }
 
@@ -38,7 +41,10 @@ enum ProvisioningInspector {
                 provisioningFound: true,
                 applicationGroups: [],
                 groupTests: [],
-                summary: "Не удалось распарсить Entitlements из embedded.mobileprovision"
+                summary: LocalizationManager.translateSync(
+                    "Не удалось распарсить Entitlements из embedded.mobileprovision",
+                    "Failed to parse Entitlements from embedded.mobileprovision"
+                )
             )
         }
 
@@ -50,7 +56,10 @@ enum ProvisioningInspector {
                 provisioningFound: true,
                 applicationGroups: [],
                 groupTests: [],
-                summary: "Профиль найден, но com.apple.security.application-groups отсутствует"
+                summary: LocalizationManager.translateSync(
+                    "Профиль найден, но com.apple.security.application-groups отсутствует",
+                    "Provisioning profile found, but com.apple.security.application-groups is absent"
+                )
             )
         }
 
@@ -61,7 +70,10 @@ enum ProvisioningInspector {
                     id: groupId,
                     containerPath: nil,
                     writable: false,
-                    note: "containerURL == nil (нет доступа или несовпадающий профиль)"
+                    note: LocalizationManager.translateSync(
+                        "containerURL == nil (нет доступа или несовпадающий профиль)",
+                        "containerURL == nil (no access or mismatched profile)"
+                    )
                 )
             }
             let probe = containerURL.appendingPathComponent(".ren2ios_probe_\(UUID().uuidString)")
@@ -72,22 +84,31 @@ enum ProvisioningInspector {
                     id: groupId,
                     containerPath: containerURL.path,
                     writable: true,
-                    note: "Запись успешна"
+                    note: LocalizationManager.translateSync("Запись успешна", "Write succeeded")
                 )
             } catch {
                 return AppGroupDiagnostic(
                     id: groupId,
                     containerPath: containerURL.path,
                     writable: false,
-                    note: "Ошибка записи: \(error.localizedDescription)"
+                    note: LocalizationManager.translateSync(
+                        "Ошибка записи: \(error.localizedDescription)",
+                        "Write error: \(error.localizedDescription)"
+                    )
                 )
             }
         }
 
         let anyWritable = tests.contains { $0.writable }
         let summary = anyWritable
-            ? "Сертификат/профиль поддерживает App Group (\(groups.count) шт., запись проверена)"
-            : "App Group указаны в профиле, но запись в контейнер недоступна"
+            ? LocalizationManager.translateSync(
+                "Сертификат/профиль поддерживает App Group (\(groups.count) шт., запись проверена)",
+                "Certificate/profile supports App Group (\(groups.count), write verified)"
+            )
+            : LocalizationManager.translateSync(
+                "App Group указаны в профиле, но запись в контейнер недоступна",
+                "App Group listed in profile, but container write failed"
+            )
 
         return ProvisioningDiagnosticReport(
             provisioningFound: true,

@@ -5,6 +5,91 @@
 #import <stdlib.h>
 
 static BOOL gRen2iOSLandscapeLocked = NO;
+static __weak UIWindowScene *gRen2iOSPrimaryScene = nil;
+
+static void ren2ios_attach_orphan_windows_to_scene(UIWindowScene *scene) {
+    if (!scene) {
+        return;
+    }
+    for (UIWindow *win in UIApplication.sharedApplication.windows) {
+        if (win.windowScene == nil) {
+            win.windowScene = scene;
+        }
+    }
+}
+
+@interface Ren2iOSSceneDelegate : UIResponder <UIWindowSceneDelegate>
+@property (nonatomic, strong) UIWindow *window;
+@end
+
+@implementation Ren2iOSSceneDelegate
+
+- (void)scene:(UIScene *)scene
+    willConnectToSession:(UISceneSession *)session
+                 options:(UISceneConnectionOptions *)connectionOptions
+{
+    (void)session;
+    if ([scene isKindOfClass:[UIWindowScene class]]) {
+        UIWindowScene *ws = (UIWindowScene *)scene;
+        gRen2iOSPrimaryScene = ws;
+        ren2ios_attach_orphan_windows_to_scene(ws);
+    }
+    for (UIOpenURLContext *ctx in connectionOptions.URLContexts) {
+        if (ctx.URL) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [Ren2iOSLauncher handleExternalFileURL:ctx.URL];
+            });
+        }
+    }
+}
+
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts {
+    (void)scene;
+    for (UIOpenURLContext *ctx in URLContexts) {
+        if (ctx.URL) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [Ren2iOSLauncher handleExternalFileURL:ctx.URL];
+            });
+        }
+    }
+}
+
+- (void)sceneDidBecomeActive:(UIScene *)scene {
+    if ([scene isKindOfClass:[UIWindowScene class]]) {
+        gRen2iOSPrimaryScene = (UIWindowScene *)scene;
+        ren2ios_attach_orphan_windows_to_scene((UIWindowScene *)scene);
+    }
+    id<UIApplicationDelegate> appDel = UIApplication.sharedApplication.delegate;
+    if ([appDel respondsToSelector:@selector(applicationDidBecomeActive:)]) {
+        [appDel applicationDidBecomeActive:UIApplication.sharedApplication];
+    }
+}
+
+- (void)sceneWillResignActive:(UIScene *)scene {
+    (void)scene;
+    id<UIApplicationDelegate> appDel = UIApplication.sharedApplication.delegate;
+    if ([appDel respondsToSelector:@selector(applicationWillResignActive:)]) {
+        [appDel applicationWillResignActive:UIApplication.sharedApplication];
+    }
+}
+
+- (void)sceneWillEnterForeground:(UIScene *)scene {
+    (void)scene;
+    id<UIApplicationDelegate> appDel = UIApplication.sharedApplication.delegate;
+    if ([appDel respondsToSelector:@selector(applicationWillEnterForeground:)]) {
+        [appDel applicationWillEnterForeground:UIApplication.sharedApplication];
+    }
+}
+
+- (void)sceneDidEnterBackground:(UIScene *)scene {
+    (void)scene;
+    id<UIApplicationDelegate> appDel = UIApplication.sharedApplication.delegate;
+    if ([appDel respondsToSelector:@selector(applicationDidEnterBackground:)]) {
+        [appDel applicationDidEnterBackground:UIApplication.sharedApplication];
+    }
+}
+
+@end
 
 typedef UIInterfaceOrientationMask (*AppOrientIMP)(id, SEL, UIApplication *, UIWindow *);
 typedef UIInterfaceOrientationMask (*VCOrientIMP)(id, SEL);
@@ -37,19 +122,27 @@ void ren2ios_install_open_url_hook(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         id<UIApplicationDelegate> delegate = UIApplication.sharedApplication.delegate;
-        if (!delegate) {
-            return;
+        if (delegate) {
+            Class cls = [delegate class];
+            SEL sel = @selector(application:openURL:options:);
+            Method m = class_getInstanceMethod(cls, sel);
+            if (m) {
+                gOrigAppOpenURLIMP = (AppOpenURLIMP)method_setImplementation(
+                    m, (IMP)ren2ios_app_open_url
+                );
+            } else {
+                class_addMethod(cls, sel, (IMP)ren2ios_app_open_url, "B@:@@@");
+            }
         }
-        Class cls = [delegate class];
-        SEL sel = @selector(application:openURL:options:);
-        Method m = class_getInstanceMethod(cls, sel);
-        if (m) {
-            gOrigAppOpenURLIMP = (AppOpenURLIMP)method_setImplementation(
-                m, (IMP)ren2ios_app_open_url
-            );
-        } else {
-            class_addMethod(cls, sel, (IMP)ren2ios_app_open_url, "B@:@@@");
-        }
+
+        [[NSNotificationCenter defaultCenter] addObserverForName:UIWindowDidBecomeVisibleNotification
+                                                          object:nil
+                                                           queue:[NSOperationQueue mainQueue]
+                                                      usingBlock:^(__unused NSNotification *note) {
+            if (gRen2iOSPrimaryScene) {
+                ren2ios_attach_orphan_windows_to_scene(gRen2iOSPrimaryScene);
+            }
+        }];
     });
 }
 

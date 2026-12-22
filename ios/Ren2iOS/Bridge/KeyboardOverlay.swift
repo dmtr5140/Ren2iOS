@@ -235,6 +235,7 @@ private enum KeyboardOverlayHelper {
 private struct KeyboardPanelView: View {
     let onClose: () -> Void
 
+    @ObservedObject private var l10n = LocalizationManager.shared
     @State private var selectedTab = 0
     @State private var ctrlActive = false
     @State private var systemKeyboardVisible = false
@@ -284,7 +285,7 @@ private struct KeyboardPanelView: View {
             HStack(spacing: 8) {
                 Picker("", selection: $selectedTab) {
                     Text("Ren'Py").tag(0)
-                    Text("WASD / Буквы").tag(1)
+                    Text(l10n.t("WASD / Буквы", "WASD / Keys")).tag(1)
                 }
                 .pickerStyle(.segmented)
 

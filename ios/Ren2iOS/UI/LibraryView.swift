@@ -5,6 +5,7 @@ struct MainHostRootView: View {
     @ObservedObject private var lockManager = AppLockManager.shared
     @ObservedObject private var store = CatalogStore.shared
     @ObservedObject private var appearance = AppearanceSettings.shared
+    @ObservedObject private var l10n = LocalizationManager.shared
 
     @State private var selectedTab: Int = 0
 
@@ -39,13 +40,13 @@ struct MainHostRootView: View {
         TabView(selection: $selectedTab) {
             LibraryView()
                 .tabItem {
-                    Label("Игры", systemImage: "gamecontroller.fill")
+                    Label(l10n.t("Игры", "Games"), systemImage: "gamecontroller.fill")
                 }
                 .tag(0)
 
             DiagnosticsView()
                 .tabItem {
-                    Label("Настройки", systemImage: "gearshape.fill")
+                    Label(l10n.t("Настройки", "Settings"), systemImage: "gearshape.fill")
                 }
                 .tag(1)
         }
@@ -66,8 +67,8 @@ struct MainHostRootView: View {
                 .background(Color.white.opacity(0.14))
 
             HStack(spacing: 0) {
-                classicTabButton(index: 0, title: "Игры", icon: "gamecontroller.fill")
-                classicTabButton(index: 1, title: "Настройки", icon: "gearshape.fill")
+                classicTabButton(index: 0, title: l10n.t("Игры", "Games"), icon: "gamecontroller.fill")
+                classicTabButton(index: 1, title: l10n.t("Настройки", "Settings"), icon: "gearshape.fill")
             }
             .padding(.top, 8)
             .padding(.bottom, 6)
@@ -107,6 +108,7 @@ private enum LibraryAlertItem: Identifiable {
 struct LibraryView: View {
     @ObservedObject private var store = CatalogStore.shared
     @ObservedObject private var pendingImports = PendingImportManager.shared
+    @ObservedObject private var l10n = LocalizationManager.shared
 
     @State private var settingsGame: GameEntry?
 
@@ -154,16 +156,16 @@ struct LibraryView: View {
                                                     }
                                                 }
                                             } label: {
-                                                Label("Переименовать", systemImage: "pencil")
+                                                Label(l10n.t("Переименовать", "Rename"), systemImage: "pencil")
                                             }
 
                                             Button {
                                                 settingsGame = game
                                             } label: {
-                                                Label("Настройки / Обложка", systemImage: "slider.horizontal.3")
+                                                Label(l10n.t("Настройки / Обложка", "Settings / Cover"), systemImage: "slider.horizontal.3")
                                             }
 
-                                            Menu("Клавиатура") {
+                                            Menu(l10n.t("Клавиатура", "Keyboard")) {
                                                 ForEach(KeyboardMode.allCases) { mode in
                                                     Button {
                                                         try? store.setKeyboardMode(id: game.id, mode: mode)
@@ -180,7 +182,7 @@ struct LibraryView: View {
                                             Button(role: .destructive) {
                                                 try? store.deleteGame(id: game.id)
                                             } label: {
-                                                Label("Удалить", systemImage: "trash")
+                                                Label(l10n.t("Удалить", "Delete"), systemImage: "trash")
                                             }
                                         }
                                 }
@@ -198,22 +200,22 @@ struct LibraryView: View {
                         Button {
                             NativePickerPresenter.shared.pickArchiveCopy { handlePickOutcome($0) }
                         } label: {
-                            Label("Выбрать файл (.zip / .apk)", systemImage: "doc.zipper")
+                            Label(l10n.t("Выбрать файл (.zip / .apk)", "Choose File (.zip / .apk)"), systemImage: "doc.zipper")
                         }
                         Button {
                             NativePickerPresenter.shared.pickArchiveClassicImport { handlePickOutcome($0) }
                         } label: {
-                            Label("Классический выбор (iOS 15)", systemImage: "doc.badge.plus")
+                            Label(l10n.t("Классический выбор (старые iOS)", "Classic Picker (older iOS)"), systemImage: "doc.badge.plus")
                         }
                         Button {
                             NativePickerPresenter.shared.pasteFileFromClipboard { handlePickOutcome($0) }
                         } label: {
-                            Label("Вставить из буфера обмена", systemImage: "doc.on.clipboard")
+                            Label(l10n.t("Вставить из буфера обмена", "Paste from Clipboard"), systemImage: "doc.on.clipboard")
                         }
                         Button {
                             NativePickerPresenter.shared.pickFolder { handlePickOutcome($0) }
                         } label: {
-                            Label("Выбрать папку игры", systemImage: "folder")
+                            Label(l10n.t("Выбрать папку игры", "Choose Game Folder"), systemImage: "folder")
                         }
                     } label: {
                         Image(systemName: "plus")
@@ -242,19 +244,19 @@ struct LibraryView: View {
                 return Alert(
                     title: Text(pre.mismatchAlertTitle),
                     message: Text(pre.mismatchWarningMessage),
-                    primaryButton: .default(Text("Всё равно импортировать")) {
+                    primaryButton: .default(Text(l10n.t("Всё равно импортировать", "Import Anyway"))) {
                         startImport(precheck: pre)
                     },
-                    secondaryButton: .cancel(Text("Отмена")) {
+                    secondaryButton: .cancel(Text(l10n.t("Отмена", "Cancel"))) {
                         GameImporter.shared.cleanupTempImportIfNeeded(url: pre.sourceURL)
                         consumePendingImportIfReady()
                     }
                 )
             case .error(let msg):
                 return Alert(
-                    title: Text("Ошибка"),
+                    title: Text(l10n.t("Ошибка", "Error")),
                     message: Text(msg),
-                    dismissButton: .cancel(Text("ОК")) {
+                    dismissButton: .cancel(Text(l10n.t("ОК", "OK"))) {
                         consumePendingImportIfReady()
                     }
                 )
@@ -291,10 +293,10 @@ struct LibraryView: View {
             Image(systemName: "gamecontroller.fill")
                 .font(.system(size: 52))
                 .foregroundColor(Color.white.opacity(0.28))
-            Text("Библиотека пуста")
+            Text(l10n.t("Библиотека пуста", "Library Is Empty"))
                 .font(.headline)
                 .foregroundColor(.white)
-            Text("Выбери .zip / .apk любым удобным способом:")
+            Text(l10n.t("Выбери .zip / .apk любым удобным способом:", "Choose a .zip / .apk using any method:"))
                 .font(.subheadline)
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
@@ -304,7 +306,7 @@ struct LibraryView: View {
                 Button {
                     NativePickerPresenter.shared.pickArchiveCopy { handlePickOutcome($0) }
                 } label: {
-                    Label("Выбрать файл (.zip / .apk)", systemImage: "doc.zipper")
+                    Label(l10n.t("Выбрать файл (.zip / .apk)", "Choose File (.zip / .apk)"), systemImage: "doc.zipper")
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(.white)
                         .frame(maxWidth: 280)
@@ -316,7 +318,7 @@ struct LibraryView: View {
                 Button {
                     NativePickerPresenter.shared.pickArchiveClassicImport { handlePickOutcome($0) }
                 } label: {
-                    Label("Классический выбор (iOS 15)", systemImage: "doc.badge.plus")
+                    Label(l10n.t("Классический выбор (старые iOS)", "Classic Picker (older iOS)"), systemImage: "doc.badge.plus")
                         .font(.subheadline.weight(.medium))
                         .foregroundColor(.white)
                         .frame(maxWidth: 280)
@@ -328,7 +330,7 @@ struct LibraryView: View {
                 Button {
                     NativePickerPresenter.shared.pasteFileFromClipboard { handlePickOutcome($0) }
                 } label: {
-                    Label("Вставить файл из буфера", systemImage: "doc.on.clipboard")
+                    Label(l10n.t("Вставить файл из буфера", "Paste File from Clipboard"), systemImage: "doc.on.clipboard")
                         .font(.subheadline.weight(.medium))
                         .foregroundColor(.white)
                         .frame(maxWidth: 280)
@@ -340,7 +342,7 @@ struct LibraryView: View {
                 Button {
                     NativePickerPresenter.shared.pickFolder { handlePickOutcome($0) }
                 } label: {
-                    Label("Выбрать папку игры", systemImage: "folder")
+                    Label(l10n.t("Выбрать папку игры", "Choose Game Folder"), systemImage: "folder")
                         .font(.subheadline.weight(.medium))
                         .foregroundColor(.white.opacity(0.85))
                         .frame(maxWidth: 280)
@@ -352,7 +354,10 @@ struct LibraryView: View {
             .disabled(isImporting)
             .padding(.top, 4)
 
-            Text("Также можно открыть архив в «Файлах» → «Поделиться» → Ren2iOS.")
+            Text(l10n.t(
+                "Также можно открыть архив в «Файлах» → «Поделиться» → Ren2iOS.",
+                "You can also open an archive in Files → Share → Ren2iOS."
+            ))
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
@@ -383,7 +388,7 @@ struct LibraryView: View {
     private func handlePickedURL(_ url: URL) {
         isImporting = true
         importProgress = 0.02
-        importStatus = "Анализ пакета..."
+        importStatus = l10n.t("Анализ пакета...", "Analyzing package...")
 
         Task.detached(priority: .userInitiated) {
             do {
@@ -409,7 +414,7 @@ struct LibraryView: View {
     private func startImport(precheck: ImportPrecheckResult) {
         isImporting = true
         importProgress = 0.05
-        importStatus = "Импорт \(precheck.suggestedTitle)..."
+        importStatus = l10n.t("Импорт \(precheck.suggestedTitle)...", "Importing \(precheck.suggestedTitle)...")
 
         Task.detached(priority: .userInitiated) {
             do {

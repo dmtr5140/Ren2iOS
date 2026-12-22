@@ -7,6 +7,7 @@ struct GameSettingsSheet: View {
     let onDismiss: () -> Void
 
     @ObservedObject private var store = CatalogStore.shared
+    @ObservedObject private var l10n = LocalizationManager.shared
     @State private var titleText: String = ""
     @State private var keyboardMode: KeyboardMode = .auto
     @State private var showDeleteConfirm = false
@@ -15,19 +16,19 @@ struct GameSettingsSheet: View {
     var body: some View {
         NavigationView {
             Form {
-                Section(header: Text("Название")) {
-                    TextField("Название игры", text: $titleText)
+                Section(header: Text(l10n.t("Название", "Title"))) {
+                    TextField(l10n.t("Название игры", "Game title"), text: $titleText)
                 }
 
-                Section(header: Text("Обложка")) {
-                    Button("Выбрать из Фото") {
+                Section(header: Text(l10n.t("Обложка", "Cover"))) {
+                    Button(l10n.t("Выбрать из Фото", "Choose from Photos")) {
                         NativePickerPresenter.shared.pickPhoto { data in
                             if let data {
                                 try? store.saveCover(for: game.id, rawImageData: data)
                             }
                         }
                     }
-                    Button("Выбрать из Файлов") {
+                    Button(l10n.t("Выбрать из Файлов", "Choose from Files")) {
                         NativePickerPresenter.shared.pickFiles(types: [.image], asCopy: true) { url in
                             guard let url else { return }
                             defer { GameImporter.shared.cleanupTempImportIfNeeded(url: url) }
@@ -39,10 +40,13 @@ struct GameSettingsSheet: View {
                 }
 
                 Section(
-                    header: Text("Экранная клавиатура"),
-                    footer: Text("«Авто» включает кнопку клавиатуры для PC-игр и скрывает для APK.")
+                    header: Text(l10n.t("Экранная клавиатура", "On-Screen Keyboard")),
+                    footer: Text(l10n.t(
+                        "«Авто» включает кнопку клавиатуры для PC-игр и скрывает для APK.",
+                        "\"Auto\" shows the keyboard overlay for PC games and hides it for APK."
+                    ))
                 ) {
-                    Picker("Режим", selection: $keyboardMode) {
+                    Picker(l10n.t("Режим", "Mode"), selection: $keyboardMode) {
                         ForEach(KeyboardMode.allCases) { mode in
                             Text(mode.displayName).tag(mode)
                         }
@@ -50,21 +54,21 @@ struct GameSettingsSheet: View {
                     .pickerStyle(.segmented)
                 }
 
-                Section(header: Text("Информация")) {
+                Section(header: Text(l10n.t("Информация", "Info"))) {
                     HStack {
-                        Text("Источник")
+                        Text(l10n.t("Источник", "Source"))
                         Spacer()
                         Text(game.source.badgeText)
                             .foregroundColor(.secondary)
                     }
                     HStack {
-                        Text("Движок")
+                        Text(l10n.t("Движок", "Engine"))
                         Spacer()
                         Text(game.engineHint)
                             .foregroundColor(.secondary)
                     }
                     HStack {
-                        Text("Размер на диске")
+                        Text(l10n.t("Размер на диске", "Disk Size"))
                         Spacer()
                         Text(ByteCountFormatter.string(fromByteCount: game.containerBytes, countStyle: .file))
                             .foregroundColor(.secondary)
@@ -77,7 +81,7 @@ struct GameSettingsSheet: View {
                     } label: {
                         HStack {
                             Spacer()
-                            Text("Удалить игру и сохранения")
+                            Text(l10n.t("Удалить игру и сохранения", "Delete Game & Saves"))
                             Spacer()
                         }
                     }
@@ -91,14 +95,14 @@ struct GameSettingsSheet: View {
                     }
                 }
             }
-            .navigationTitle("Настройки игры")
+            .navigationTitle(l10n.t("Настройки игры", "Game Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Отмена") { onDismiss() }
+                    Button(l10n.t("Отмена", "Cancel")) { onDismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Сохранить") {
+                    Button(l10n.t("Сохранить", "Save")) {
                         do {
                             try store.renameGame(id: game.id, newTitle: titleText)
                             try store.setKeyboardMode(id: game.id, mode: keyboardMode)
@@ -113,8 +117,8 @@ struct GameSettingsSheet: View {
                 titleText = game.title
                 keyboardMode = game.keyboardMode
             }
-            .alert("Удалить «\(game.title)»?", isPresented: $showDeleteConfirm) {
-                Button("Удалить", role: .destructive) {
+            .alert(l10n.t("Удалить «\(game.title)»?", "Delete \"\(game.title)\"?"), isPresented: $showDeleteConfirm) {
+                Button(l10n.t("Удалить", "Delete"), role: .destructive) {
                     do {
                         try store.deleteGame(id: game.id)
                         onDismiss()
@@ -122,9 +126,12 @@ struct GameSettingsSheet: View {
                         errorMessage = error.localizedDescription
                     }
                 }
-                Button("Отмена", role: .cancel) {}
+                Button(l10n.t("Отмена", "Cancel"), role: .cancel) {}
             } message: {
-                Text("Будут удалены игровые файлы, сохранения и обложка из зашифрованного хранилища.")
+                Text(l10n.t(
+                    "Будут удалены игровые файлы, сохранения и обложка из зашифрованного хранилища.",
+                    "Game files, saves, and cover art will be permanently removed from the encrypted vault."
+                ))
             }
         }
         .preferredColorScheme(.dark)

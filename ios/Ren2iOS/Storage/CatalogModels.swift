@@ -21,9 +21,9 @@ enum KeyboardMode: String, Codable, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .auto: return "Авто"
-        case .always: return "Всегда показывать"
-        case .hidden: return "Скрыть"
+        case .auto: return LocalizationManager.translateSync("Авто", "Auto")
+        case .always: return LocalizationManager.translateSync("Всегда показывать", "Always Show")
+        case .hidden: return LocalizationManager.translateSync("Скрыть", "Hide")
         }
     }
 
