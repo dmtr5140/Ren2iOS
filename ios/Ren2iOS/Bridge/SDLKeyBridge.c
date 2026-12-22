@@ -36,21 +36,32 @@ void ren2ios_sdl_send_key(int scancode, int keycode, int modifiers, int is_down)
     SDL_PushEvent(&ev);
 }
 
-void ren2ios_sdl_show_system_keyboard(void) {
-    ren2ios_set_keyboard_suppressed(0);
+static SDL_Window *ren2ios_primary_window(void) {
     SDL_Window *win = SDL_GetKeyboardFocus();
     if (win) {
-        SDL_StartTextInput(win);
-        return;
+        return win;
     }
     int count = 0;
     SDL_Window **wins = SDL_GetWindows(&count);
-    if (wins && count > 0 && wins[0]) {
-        SDL_StartTextInput(wins[0]);
-    }
+    SDL_Window *first = (wins && count > 0) ? wins[0] : NULL;
     if (wins) {
         SDL_free(wins);
     }
+    return first;
+}
+
+void ren2ios_sdl_show_system_keyboard(void) {
+    ren2ios_ensure_game_window_key();
+    ren2ios_set_keyboard_suppressed(0);
+    SDL_Window *win = ren2ios_primary_window();
+    if (!win) {
+        return;
+    }
+    if (SDL_TextInputActive(win)) {
+        // Clear any stale active state (e.g., if iOS keyboard was dismissed externally) so StartTextInput actually focuses UITextField.
+        SDL_StopTextInput(win);
+    }
+    SDL_StartTextInput(win);
 }
 
 void ren2ios_sdl_hide_system_keyboard(void) {
@@ -117,7 +128,11 @@ void ren2ios_sdl_send_key(int scancode, int keycode, int modifiers, int is_down)
 }
 
 void ren2ios_sdl_show_system_keyboard(void) {
+    ren2ios_ensure_game_window_key();
     ren2ios_set_keyboard_suppressed(0);
+    if (SDL_IsTextInputActive()) {
+        SDL_StopTextInput();
+    }
     SDL_StartTextInput();
 }
 

@@ -38,6 +38,8 @@ private final class PassThroughOverlayWindow: UIWindow {
     weak var dismissKeyboardButton: UIView?
     weak var panelView: UIView?
 
+    override var canBecomeKey: Bool { false }
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if let panel = panelView, !panel.isHidden {
             let local = convert(point, to: panel)
@@ -103,9 +105,15 @@ final class KeyboardOverlayController: NSObject {
 
 }
 
+@MainActor
+private final class OverlayKeyboardState: ObservableObject {
+    @Published var systemKeyboardVisible = false
+}
+
 private final class OverlayContainerViewController: UIViewController {
     let floatingButton = UIButton(type: .system)
     let dismissKeyboardButton = UIButton(type: .system)
+    let keyboardState = OverlayKeyboardState()
     let panelHost = UIHostingController(rootView: AnyView(EmptyView()))
     private var isPanelOpen = false
 
@@ -159,12 +167,14 @@ private final class OverlayContainerViewController: UIViewController {
         let nc = NotificationCenter.default
         nc.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
+                self?.keyboardState.systemKeyboardVisible = true
                 self?.syncDismissButtonPosition()
                 self?.dismissKeyboardButton.isHidden = false
             }
         }
         nc.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
+                self?.keyboardState.systemKeyboardVisible = false
                 self?.dismissKeyboardButton.isHidden = true
             }
         }
@@ -189,7 +199,7 @@ private final class OverlayContainerViewController: UIViewController {
     }
 
     private func setupPanel() {
-        let panelViewModel = KeyboardPanelView { [weak self] in
+        let panelViewModel = KeyboardPanelView(keyboardState: keyboardState) { [weak self] in
             self?.togglePanel()
         }
         panelHost.rootView = AnyView(panelViewModel)
@@ -234,12 +244,13 @@ private enum KeyboardOverlayHelper {
 }
 
 private struct KeyboardPanelView: View {
+    @ObservedObject var keyboardState: OverlayKeyboardState
     let onClose: () -> Void
 
     @ObservedObject private var l10n = LocalizationManager.shared
     @State private var selectedTab = 0
     @State private var ctrlActive = false
-    @State private var systemKeyboardVisible = false
+    @State private var lastKeyboardToggleAt: Date = .distantPast
 
     private let renpyKeys: [OverlayKeyItem] = [
         OverlayKeyItem("Esc", scancode: 41, keycode: 27),
@@ -291,18 +302,23 @@ private struct KeyboardPanelView: View {
                 .pickerStyle(.segmented)
 
                 Button {
-                    if systemKeyboardVisible {
+                    let now = Date()
+                    guard now.timeIntervalSince(lastKeyboardToggleAt) >= 0.25 else {
+                        return
+                    }
+                    lastKeyboardToggleAt = now
+                    if keyboardState.systemKeyboardVisible {
                         KeyboardOverlayHelper.hideSystemKeyboard()
-                        systemKeyboardVisible = false
+                        keyboardState.systemKeyboardVisible = false
                     } else {
                         ren2ios_sdl_show_system_keyboard()
-                        systemKeyboardVisible = true
+                        keyboardState.systemKeyboardVisible = true
                     }
                 } label: {
                     HStack(spacing: 4) {
                         Text("⌨️")
                             .font(.subheadline)
-                        if systemKeyboardVisible {
+                        if keyboardState.systemKeyboardVisible {
                             Image(systemName: "chevron.down")
                                 .font(.caption2.bold())
                         }
@@ -311,7 +327,7 @@ private struct KeyboardPanelView: View {
                     .padding(.vertical, 6)
                     .foregroundColor(.white)
                     .background(
-                        systemKeyboardVisible
+                        keyboardState.systemKeyboardVisible
                             ? Color(red: 0.35, green: 0.40, blue: 0.92).opacity(0.85)
                             : Color.white.opacity(0.16)
                     )
@@ -354,12 +370,6 @@ private struct KeyboardPanelView: View {
             cornerRadius: 14,
             fallbackColor: Color.black.opacity(0.76)
         )
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            systemKeyboardVisible = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            systemKeyboardVisible = false
-        }
     }
 
     private func handleKeyTap(_ item: OverlayKeyItem) {

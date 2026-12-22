@@ -153,19 +153,22 @@ typedef void (*VCSetIntIMP)(id, SEL, int);
 typedef BOOL (*VCBoolIMP)(id, SEL);
 typedef BOOL (*VCTFShouldBeginIMP)(id, SEL, UITextField *);
 typedef void (*VCSetRectIMP)(id, SEL, Ren2iOSSDLRect);
+typedef void (*VCNotifIMP)(id, SEL, NSNotification *);
 
 static AppOrientIMP gOrigAppOrientIMP = NULL;
 static VCOrientIMP gOrigVCOrientIMP = NULL;
 static AppOpenURLIMP gOrigAppOpenURLIMP = NULL;
 static VCSimpleIMP gOrigShowKeyboardIMP = NULL;
 static VCSimpleIMP gOrigHideKeyboardIMP = NULL;
-static VCSimpleIMP gOrigStartTextInputIMP = NULL;
-static VCSimpleIMP gOrigStopTextInputIMP = NULL;
+static VCBoolIMP gOrigStartTextInputIMP = NULL;
+static VCBoolIMP gOrigStopTextInputIMP = NULL;
 static VCBoolIMP gOrigIsKeyboardVisibleIMP = NULL;
 static VCSetIntIMP gOrigSetKeyboardHeightIMP = NULL;
 static VCSimpleIMP gOrigUpdateKeyboardIMP = NULL;
 static VCTFShouldBeginIMP gOrigTFShouldBeginIMP = NULL;
 static VCSetRectIMP gOrigSetTextInputRectIMP = NULL;
+static VCNotifIMP gOrigKeyboardDidShowIMP = NULL;
+static VCNotifIMP gOrigKeyboardDidHideIMP = NULL;
 
 static BOOL ren2ios_app_open_url(
     id self,
@@ -353,21 +356,39 @@ static void ren2ios_vc_hide_keyboard(id self, SEL _cmd) {
     }
 }
 
-static void ren2ios_vc_start_text_input(id self, SEL _cmd) {
+static BOOL ren2ios_vc_start_text_input(id self, SEL _cmd) {
     if (gRen2iOSKeyboardSuppressed) {
-        return;
+        return NO;
     }
     if (gOrigStartTextInputIMP) {
-        gOrigStartTextInputIMP(self, _cmd);
+        return gOrigStartTextInputIMP(self, _cmd);
     }
+    return NO;
 }
 
-static void ren2ios_vc_stop_text_input(id self, SEL _cmd) {
+static BOOL ren2ios_vc_stop_text_input(id self, SEL _cmd) {
     if (!gInHostDismiss) {
         gRen2iOSKeyboardSuppressed = NO;
     }
     if (gOrigStopTextInputIMP) {
-        gOrigStopTextInputIMP(self, _cmd);
+        return gOrigStopTextInputIMP(self, _cmd);
+    }
+    return YES;
+}
+
+static void ren2ios_vc_keyboard_did_show(id self, SEL _cmd, NSNotification *note) {
+    if (gOrigKeyboardDidShowIMP) {
+        gOrigKeyboardDidShowIMP(self, _cmd, note);
+    }
+}
+
+static void ren2ios_vc_keyboard_did_hide(id self, SEL _cmd, NSNotification *note) {
+    if (!gInHostDismiss && !gRen2iOSKeyboardSuppressed && gRen2iOSHasTextRect) {
+        // User hid the iOS keyboard natively while an input box is still open; avoid auto-reopening.
+        gRen2iOSKeyboardSuppressed = YES;
+    }
+    if (gOrigKeyboardDidHideIMP) {
+        gOrigKeyboardDidHideIMP(self, _cmd, note);
     }
 }
 
@@ -438,6 +459,37 @@ void ren2ios_force_end_editing(void) {
     }
 }
 
+void ren2ios_ensure_game_window_key(void) {
+    dispatch_block_t block = ^{
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:[UIWindowScene class]]) {
+                continue;
+            }
+            for (UIWindow *win in ((UIWindowScene *)scene).windows) {
+                if (win.windowLevel == UIWindowLevelNormal && !win.isHidden && win.rootViewController) {
+                    if (!win.isKeyWindow) {
+                        [win makeKeyWindow];
+                    }
+                    return;
+                }
+            }
+        }
+        for (UIWindow *win in UIApplication.sharedApplication.windows) {
+            if (win.windowLevel == UIWindowLevelNormal && !win.isHidden && win.rootViewController) {
+                if (!win.isKeyWindow) {
+                    [win makeKeyWindow];
+                }
+                return;
+            }
+        }
+    };
+    if ([NSThread isMainThread]) {
+        block();
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), block);
+    }
+}
+
 static void ren2ios_restore_game_window_layout(void) {
     if (!gRen2iOSLandscapeLocked) {
         return;
@@ -453,14 +505,19 @@ static void ren2ios_restore_game_window_layout(void) {
                 if (win.windowLevel == UIWindowLevelNormal && !win.isHidden && win.rootViewController) {
                     UIView *v = win.rootViewController.view;
                     if (v) {
+                        BOOL changed = NO;
                         if (!CGAffineTransformIsIdentity(v.transform)) {
                             v.transform = CGAffineTransformIdentity;
+                            changed = YES;
                         }
                         if (win.bounds.size.width > win.bounds.size.height && !CGRectEqualToRect(v.frame, win.bounds)) {
                             v.frame = win.bounds;
+                            changed = YES;
                         }
-                        [v setNeedsLayout];
-                        [v layoutIfNeeded];
+                        if (changed) {
+                            [v setNeedsLayout];
+                            [v layoutIfNeeded];
+                        }
                     }
                 }
             }
@@ -488,14 +545,24 @@ static void ren2ios_install_orientation_hooks(void) {
             // Prevent SDL2/SDL3 from resizing/shifting its OpenGL/Metal view on keyboard open/close.
             for (NSString *selName in @[
                 @"keyboardWillShow:",
-                @"keyboardDidShow:",
                 @"keyboardWillHide:",
-                @"keyboardDidHide:",
             ]) {
                 Method mKbd = class_getInstanceMethod(sdlVC, NSSelectorFromString(selName));
                 if (mKbd) {
                     method_setImplementation(mKbd, (IMP)ren2ios_noop_keyboard_notif);
                 }
+            }
+            Method mDidShow = class_getInstanceMethod(sdlVC, NSSelectorFromString(@"keyboardDidShow:"));
+            if (mDidShow) {
+                gOrigKeyboardDidShowIMP = (VCNotifIMP)method_setImplementation(
+                    mDidShow, (IMP)ren2ios_vc_keyboard_did_show
+                );
+            }
+            Method mDidHide = class_getInstanceMethod(sdlVC, NSSelectorFromString(@"keyboardDidHide:"));
+            if (mDidHide) {
+                gOrigKeyboardDidHideIMP = (VCNotifIMP)method_setImplementation(
+                    mDidHide, (IMP)ren2ios_vc_keyboard_did_hide
+                );
             }
 
             Method mSetH = class_getInstanceMethod(sdlVC, NSSelectorFromString(@"setKeyboardHeight:"));
@@ -524,13 +591,13 @@ static void ren2ios_install_orientation_hooks(void) {
             }
             Method mStartTI = class_getInstanceMethod(sdlVC, NSSelectorFromString(@"startTextInput"));
             if (mStartTI) {
-                gOrigStartTextInputIMP = (VCSimpleIMP)method_setImplementation(
+                gOrigStartTextInputIMP = (VCBoolIMP)method_setImplementation(
                     mStartTI, (IMP)ren2ios_vc_start_text_input
                 );
             }
             Method mStopTI = class_getInstanceMethod(sdlVC, NSSelectorFromString(@"stopTextInput"));
             if (mStopTI) {
-                gOrigStopTextInputIMP = (VCSimpleIMP)method_setImplementation(
+                gOrigStopTextInputIMP = (VCBoolIMP)method_setImplementation(
                     mStopTI, (IMP)ren2ios_vc_stop_text_input
                 );
             }
