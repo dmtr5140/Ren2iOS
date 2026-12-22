@@ -159,6 +159,8 @@ static VCOrientIMP gOrigVCOrientIMP = NULL;
 static AppOpenURLIMP gOrigAppOpenURLIMP = NULL;
 static VCSimpleIMP gOrigShowKeyboardIMP = NULL;
 static VCSimpleIMP gOrigHideKeyboardIMP = NULL;
+static VCSimpleIMP gOrigStartTextInputIMP = NULL;
+static VCSimpleIMP gOrigStopTextInputIMP = NULL;
 static VCBoolIMP gOrigIsKeyboardVisibleIMP = NULL;
 static VCSetIntIMP gOrigSetKeyboardHeightIMP = NULL;
 static VCSimpleIMP gOrigUpdateKeyboardIMP = NULL;
@@ -351,6 +353,24 @@ static void ren2ios_vc_hide_keyboard(id self, SEL _cmd) {
     }
 }
 
+static void ren2ios_vc_start_text_input(id self, SEL _cmd) {
+    if (gRen2iOSKeyboardSuppressed) {
+        return;
+    }
+    if (gOrigStartTextInputIMP) {
+        gOrigStartTextInputIMP(self, _cmd);
+    }
+}
+
+static void ren2ios_vc_stop_text_input(id self, SEL _cmd) {
+    if (!gInHostDismiss) {
+        gRen2iOSKeyboardSuppressed = NO;
+    }
+    if (gOrigStopTextInputIMP) {
+        gOrigStopTextInputIMP(self, _cmd);
+    }
+}
+
 static BOOL ren2ios_vc_is_keyboard_visible(id self, SEL _cmd) {
     if (gRen2iOSKeyboardSuppressed) {
         // Report visible while suppressed so Ren'Py does not re-trigger start_text_input every frame.
@@ -500,6 +520,18 @@ static void ren2ios_install_orientation_hooks(void) {
             if (mHideKbd) {
                 gOrigHideKeyboardIMP = (VCSimpleIMP)method_setImplementation(
                     mHideKbd, (IMP)ren2ios_vc_hide_keyboard
+                );
+            }
+            Method mStartTI = class_getInstanceMethod(sdlVC, NSSelectorFromString(@"startTextInput"));
+            if (mStartTI) {
+                gOrigStartTextInputIMP = (VCSimpleIMP)method_setImplementation(
+                    mStartTI, (IMP)ren2ios_vc_start_text_input
+                );
+            }
+            Method mStopTI = class_getInstanceMethod(sdlVC, NSSelectorFromString(@"stopTextInput"));
+            if (mStopTI) {
+                gOrigStopTextInputIMP = (VCSimpleIMP)method_setImplementation(
+                    mStopTI, (IMP)ren2ios_vc_stop_text_input
                 );
             }
             Method mIsVis = class_getInstanceMethod(sdlVC, NSSelectorFromString(@"isKeyboardVisible"));
