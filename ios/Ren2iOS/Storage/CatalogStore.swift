@@ -130,6 +130,29 @@ final class CatalogStore: ObservableObject {
         return image
     }
 
+    func updateContainerSize(id: UUID) throws {
+        guard let idx = games.firstIndex(where: { $0.id == id }) else { return }
+        games[idx].containerBytes = computeDirectorySize(containerURL(for: id))
+        try save()
+    }
+
+    func resetGameData(id: UUID) throws {
+        let container = containerURL(for: id)
+        for sub in ["saves", "cache", "logs"] {
+            let dir = container.appendingPathComponent(sub, isDirectory: true)
+            if fm.fileExists(atPath: dir.path) {
+                try fm.removeItem(at: dir)
+            }
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            applyProtectionRecursively(at: dir)
+        }
+        let rootTraceback = container.appendingPathComponent("traceback.txt")
+        if fm.fileExists(atPath: rootTraceback.path) {
+            try fm.removeItem(at: rootTraceback)
+        }
+        try updateContainerSize(id: id)
+    }
+
     func deleteGame(id: UUID) throws {
         let container = containerURL(for: id)
         if fm.fileExists(atPath: container.path) {

@@ -9,6 +9,7 @@ enum GameImportError: LocalizedError {
     case invalidArchive(String)
     case zipSlipDetected(String)
     case noGameContentFound
+    case noSavesFound
 
     var errorDescription: String? {
         switch self {
@@ -36,6 +37,11 @@ enum GameImportError: LocalizedError {
             return LocalizationManager.translateSync(
                 "В выбранном источнике не найдены файлы Ren'Py (.rpyc / .rpa / game/).",
                 "No Ren'Py files (.rpyc / .rpa / game/) were found in the selected source."
+            )
+        case .noSavesFound:
+            return LocalizationManager.translateSync(
+                "В выбранном файле или папке не найдено сохранений.",
+                "No save files were found in the selected file or folder."
             )
         }
     }
@@ -1166,6 +1172,177 @@ final class GameImporter {
         if isManagedTemp || resolved.contains(inboxMarker) {
             try? FileManager.default.removeItem(at: url)
         }
+    }
+
+    /// Imports `.save`, `persistent`, `.zip`, or a saves folder into `savesDir` (`vault/<uuid>/saves`).
+    func importSaves(from sourceURL: URL, to savesDir: URL) async throws -> Int {
+        let ext = sourceURL.pathExtension.lowercased()
+        if ext == "7z" {
+            throw GameImportError.unsupported7z
+        }
+
+        return try await Task.detached(priority: .userInitiated) {
+            try self.coordinateRead(url: sourceURL) { coordinatedURL in
+                let fm = FileManager.default
+                var isDirObj: ObjCBool = false
+                guard fm.fileExists(atPath: coordinatedURL.path, isDirectory: &isDirObj) else {
+                    throw GameImportError.invalidArchive(
+                        LocalizationManager.translateSync("Файл не найден", "File not found")
+                    )
+                }
+
+                if !fm.fileExists(atPath: savesDir.path) {
+                    try fm.createDirectory(at: savesDir, withIntermediateDirectories: true)
+                }
+
+                let importedCount: Int
+                if isDirObj.boolValue {
+                    importedCount = try self.importSavesDirectory(from: coordinatedURL, to: savesDir)
+                } else if ext == "zip" {
+                    importedCount = try self.importSavesArchive(from: coordinatedURL, to: savesDir)
+                } else {
+                    let fileName = coordinatedURL.lastPathComponent
+                    guard !self.isIgnoredSaveJunk(fileName) else {
+                        throw GameImportError.noSavesFound
+                    }
+                    let dest = try self.safeDestinationURL(baseDir: savesDir, relativePath: fileName)
+                    let parent = dest.deletingLastPathComponent()
+                    if !fm.fileExists(atPath: parent.path) {
+                        try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+                    }
+                    if fm.fileExists(atPath: dest.path) {
+                        try fm.removeItem(at: dest)
+                    }
+                    try fm.copyItem(at: coordinatedURL, to: dest)
+                    importedCount = 1
+                }
+
+                CatalogStore.shared.applyProtectionRecursively(at: savesDir)
+                return importedCount
+            }
+        }.value
+    }
+
+    private func isIgnoredSaveJunk(_ cleanPath: String) -> Bool {
+        let lower = cleanPath.lowercased()
+        let base = (cleanPath as NSString).lastPathComponent.lowercased()
+        return lower == "__macosx"
+            || lower.hasPrefix("__macosx/")
+            || lower.contains("/__macosx/")
+            || base == ".ds_store"
+            || base == "thumbs.db"
+            || base.hasPrefix("._")
+    }
+
+    private func mapSaveRelativePaths(_ cleanPaths: [String]) -> [String: String] {
+        let valid = cleanPaths.filter { !isIgnoredSaveJunk($0) }
+        guard !valid.isEmpty else { return [:] }
+
+        var mapping: [String: String] = [:]
+        var hasSavesPrefix = false
+        for path in valid {
+            if path.lowercased().hasPrefix("saves/") || path.lowercased().contains("/saves/") {
+                hasSavesPrefix = true
+                break
+            }
+        }
+
+        if hasSavesPrefix {
+            for path in valid {
+                let parts = path.split(separator: "/").map(String.init)
+                if let idx = parts.lastIndex(where: { $0.lowercased() == "saves" }), idx + 1 < parts.count {
+                    let rel = parts[(idx + 1)...].joined(separator: "/")
+                    mapping[path] = rel
+                }
+            }
+            return mapping
+        }
+
+        let splitPaths = valid.map { $0.split(separator: "/").map(String.init) }
+        if let firstTop = splitPaths.first?.first,
+           splitPaths.allSatisfy({ $0.count > 1 && $0.first == firstTop }),
+           firstTop.lowercased() != "sync"
+        {
+            for path in valid {
+                let parts = path.split(separator: "/").map(String.init)
+                mapping[path] = parts.dropFirst().joined(separator: "/")
+            }
+            return mapping
+        }
+
+        for path in valid {
+            mapping[path] = path
+        }
+        return mapping
+    }
+
+    private func importSavesDirectory(from srcDir: URL, to savesDir: URL) throws -> Int {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(
+            at: srcDir,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            throw GameImportError.noSavesFound
+        }
+
+        let basePath = srcDir.standardizedFileURL.path
+        var filesByCleanPath: [String: URL] = [:]
+        for case let fileURL as URL in enumerator {
+            guard let vals = try? fileURL.resourceValues(forKeys: [.isRegularFileKey]),
+                  vals.isRegularFile == true
+            else { continue }
+            let full = fileURL.standardizedFileURL.path
+            guard full.hasPrefix(basePath + "/") else { continue }
+            let relRaw = String(full.dropFirst(basePath.count + 1))
+            let clean = try sanitizeRelativePath(relRaw)
+            filesByCleanPath[clean] = fileURL
+        }
+
+        let mapped = mapSaveRelativePaths(Array(filesByCleanPath.keys))
+        guard !mapped.isEmpty else { throw GameImportError.noSavesFound }
+
+        var count = 0
+        for (cleanPath, relDest) in mapped.sorted(by: { $0.key < $1.key }) {
+            guard let srcFile = filesByCleanPath[cleanPath] else { continue }
+            let dest = try safeDestinationURL(baseDir: savesDir, relativePath: relDest)
+            try autoreleasepool {
+                let parent = dest.deletingLastPathComponent()
+                if !fm.fileExists(atPath: parent.path) {
+                    try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+                }
+                if fm.fileExists(atPath: dest.path) {
+                    try fm.removeItem(at: dest)
+                }
+                try fm.copyItem(at: srcFile, to: dest)
+                count += 1
+            }
+        }
+        return count
+    }
+
+    private func importSavesArchive(from archiveURL: URL, to savesDir: URL) throws -> Int {
+        let reader = try StreamingZipReader(url: archiveURL)
+        var entriesByCleanPath: [String: StreamingZipReader.Entry] = [:]
+        for entry in reader.entries where !entry.isDirectory {
+            let normalized = entry.name.replacingOccurrences(of: "\\", with: "/")
+            let clean = try sanitizeRelativePath(normalized)
+            entriesByCleanPath[clean] = entry
+        }
+
+        let mapped = mapSaveRelativePaths(Array(entriesByCleanPath.keys))
+        guard !mapped.isEmpty else { throw GameImportError.noSavesFound }
+
+        var count = 0
+        for (cleanPath, relDest) in mapped.sorted(by: { $0.key < $1.key }) {
+            guard let entry = entriesByCleanPath[cleanPath] else { continue }
+            let dest = try safeDestinationURL(baseDir: savesDir, relativePath: relDest)
+            try autoreleasepool {
+                try reader.extractEntry(entry, to: dest)
+                count += 1
+            }
+        }
+        return count
     }
 
     private func isCoverPath(_ cleanPath: String) -> Bool {

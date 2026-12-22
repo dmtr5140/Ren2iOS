@@ -11,8 +11,15 @@ struct GameSettingsSheet: View {
     @State private var titleText: String = ""
     @State private var keyboardMode: KeyboardMode = .auto
     @State private var uiLayoutMode: UILayoutMode = .auto
+    @State private var isImportingSaves = false
+    @State private var showResetConfirm = false
     @State private var showDeleteConfirm = false
+    @State private var statusMessage: String?
     @State private var errorMessage: String?
+
+    private var currentGame: GameEntry {
+        store.games.first(where: { $0.id == game.id }) ?? game
+    }
 
     var body: some View {
         NavigationView {
@@ -70,23 +77,68 @@ struct GameSettingsSheet: View {
                     .pickerStyle(.segmented)
                 }
 
+                Section(
+                    header: Text(l10n.t("Данные и сохранения", "Data & Saves")),
+                    footer: Text(l10n.t(
+                        "Можно импортировать .zip с сохранениями, отдельные .save / persistent или папку saves. Сброс удаляет только сохранения, кэш и логи — файлы самой игры остаются.",
+                        "Import a .zip of saves, individual .save / persistent files, or a saves folder. Reset clears only saves, cache, and logs while keeping game files intact."
+                    ))
+                ) {
+                    Button {
+                        NativePickerPresenter.shared.pickFiles(types: [.item], asCopy: true) { url in
+                            guard let url else { return }
+                            importSaves(from: url, cleanupCopy: true)
+                        }
+                    } label: {
+                        HStack {
+                            Text(l10n.t("Импортировать сохранения (файл / .zip)", "Import Saves (File / .zip)"))
+                            Spacer()
+                            if isImportingSaves {
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(isImportingSaves)
+
+                    Button(l10n.t("Импортировать сохранения (папка)", "Import Saves (Folder)")) {
+                        NativePickerPresenter.shared.pickFolder { outcome in
+                            switch outcome {
+                            case .picked(let url):
+                                importSaves(from: url, cleanupCopy: false)
+                            case .cancelled:
+                                break
+                            case .failed(let msg):
+                                errorMessage = msg
+                            }
+                        }
+                    }
+                    .disabled(isImportingSaves)
+
+                    Button(role: .destructive) {
+                        showResetConfirm = true
+                    } label: {
+                        Text(l10n.t("Сбросить сохранения и кэш", "Reset Saves & Cache"))
+                    }
+                    .disabled(isImportingSaves)
+                }
+
                 Section(header: Text(l10n.t("Информация", "Info"))) {
                     HStack {
                         Text(l10n.t("Источник", "Source"))
                         Spacer()
-                        Text(game.source.badgeText)
+                        Text(currentGame.source.badgeText)
                             .foregroundColor(.secondary)
                     }
                     HStack {
                         Text(l10n.t("Движок", "Engine"))
                         Spacer()
-                        Text(game.engineHint)
+                        Text(currentGame.engineHint)
                             .foregroundColor(.secondary)
                     }
                     HStack {
                         Text(l10n.t("Размер на диске", "Disk Size"))
                         Spacer()
-                        Text(ByteCountFormatter.string(fromByteCount: game.containerBytes, countStyle: .file))
+                        Text(ByteCountFormatter.string(fromByteCount: currentGame.containerBytes, countStyle: .file))
                             .foregroundColor(.secondary)
                     }
                 }
@@ -100,6 +152,14 @@ struct GameSettingsSheet: View {
                             Text(l10n.t("Удалить игру и сохранения", "Delete Game & Saves"))
                             Spacer()
                         }
+                    }
+                }
+
+                if let statusMessage {
+                    Section {
+                        Text(statusMessage)
+                            .foregroundColor(.green)
+                            .font(.caption)
                     }
                 }
 
@@ -135,6 +195,27 @@ struct GameSettingsSheet: View {
                 keyboardMode = game.keyboardMode
                 uiLayoutMode = game.uiLayoutMode
             }
+            .alert(l10n.t("Сбросить данные игры?", "Reset Game Data?"), isPresented: $showResetConfirm) {
+                Button(l10n.t("Сбросить", "Reset"), role: .destructive) {
+                    errorMessage = nil
+                    statusMessage = nil
+                    do {
+                        try store.resetGameData(id: game.id)
+                        statusMessage = l10n.t(
+                            "Сохранения, кэш и логи игры очищены.",
+                            "Game saves, cache, and logs cleared."
+                        )
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                }
+                Button(l10n.t("Отмена", "Cancel"), role: .cancel) {}
+            } message: {
+                Text(l10n.t(
+                    "Будут удалены все сохранения, persistent, кэш и логи для «\(currentGame.title)». Сами файлы игры останутся на месте.",
+                    "All saves, persistent data, cache, and logs for \"\(currentGame.title)\" will be deleted. Game files themselves remain intact."
+                ))
+            }
             .alert(l10n.t("Удалить «\(game.title)»?", "Delete \"\(game.title)\"?"), isPresented: $showDeleteConfirm) {
                 Button(l10n.t("Удалить", "Delete"), role: .destructive) {
                     do {
@@ -153,5 +234,30 @@ struct GameSettingsSheet: View {
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private func importSaves(from url: URL, cleanupCopy: Bool) {
+        isImportingSaves = true
+        errorMessage = nil
+        statusMessage = nil
+        let savesDir = store.containerURL(for: game.id).appendingPathComponent("saves", isDirectory: true)
+        Task {
+            defer {
+                if cleanupCopy {
+                    GameImporter.shared.cleanupTempImportIfNeeded(url: url)
+                }
+                isImportingSaves = false
+            }
+            do {
+                let count = try await GameImporter.shared.importSaves(from: url, to: savesDir)
+                try store.updateContainerSize(id: game.id)
+                statusMessage = l10n.t(
+                    "Импортировано файлов сохранений: \(count)",
+                    "Imported save files: \(count)"
+                )
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
     }
 }
