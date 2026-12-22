@@ -823,7 +823,7 @@ final class GameImporter {
         }
 
         let basePath = srcDir.standardizedFileURL.path
-        var files: [(URL, String)] = []
+        var files: [(URL, URL)] = []
         var coverCandidate: URL?
 
         for case let fileURL as URL in enumerator {
@@ -837,22 +837,19 @@ final class GameImporter {
             if isCoverPath(clean) && coverCandidate == nil {
                 coverCandidate = fileURL
             }
-            let innerRel: String
-            if !prefix.isEmpty {
-                guard clean.hasPrefix(prefix) else { continue }
-                innerRel = String(clean.dropFirst(prefix.count))
-            } else {
-                innerRel = clean
-            }
-            guard !innerRel.isEmpty else { continue }
-            let mapped = stripX ? stripRaptXPrefix(innerRel) : innerRel
-            files.append((fileURL, mapped))
+            guard let dest = try resolveDestinationURL(
+                cleanPath: clean,
+                prefix: prefix,
+                stripX: stripX,
+                gameDir: gameDir
+            ) else { continue }
+            files.append((fileURL, dest))
         }
 
         guard !files.isEmpty else { throw GameImportError.noGameContentFound }
 
         for (idx, item) in files.enumerated() {
-            let dest = try safeDestinationURL(gameDir: gameDir, relativePath: item.1)
+            let dest = item.1
             let parent = dest.deletingLastPathComponent()
             if !fm.fileExists(atPath: parent.path) {
                 try fm.createDirectory(at: parent, withIntermediateDirectories: true)
@@ -909,7 +906,7 @@ final class GameImporter {
         }
 
         let files = reader.entries.filter { !$0.isDirectory }
-        var matched: [(StreamingZipReader.Entry, String)] = []
+        var matched: [(StreamingZipReader.Entry, URL)] = []
         var coverCandidates: [(Int, StreamingZipReader.Entry)] = []
 
         for entry in files {
@@ -920,23 +917,19 @@ final class GameImporter {
                 coverCandidates.append((prio, entry))
             }
 
-            let innerRel: String
-            if !prefix.isEmpty {
-                guard clean.hasPrefix(prefix) else { continue }
-                innerRel = String(clean.dropFirst(prefix.count))
-            } else {
-                innerRel = clean
-            }
-            guard !innerRel.isEmpty else { continue }
-            let mapped = stripX ? stripRaptXPrefix(innerRel) : innerRel
-            matched.append((entry, mapped))
+            guard let dest = try resolveDestinationURL(
+                cleanPath: clean,
+                prefix: prefix,
+                stripX: stripX,
+                gameDir: gameDir
+            ) else { continue }
+            matched.append((entry, dest))
         }
 
         guard !matched.isEmpty else { throw GameImportError.noGameContentFound }
 
         for (idx, pair) in matched.enumerated() {
-            let dest = try safeDestinationURL(gameDir: gameDir, relativePath: pair.1)
-            try reader.extractEntry(pair.0, to: dest)
+            try reader.extractEntry(pair.0, to: pair.1)
             if idx % 20 == 0 || idx + 1 == matched.count {
                 progressHandler(
                     Double(idx + 1) / Double(matched.count),
@@ -982,10 +975,51 @@ final class GameImporter {
             .joined(separator: "/")
     }
 
-    private func safeDestinationURL(gameDir: URL, relativePath: String) throws -> URL {
+    private func resolveDestinationURL(
+        cleanPath: String,
+        prefix: String,
+        stripX: Bool,
+        gameDir: URL
+    ) throws -> URL? {
+        if !prefix.isEmpty {
+            if cleanPath.hasPrefix(prefix) {
+                let innerRel = String(cleanPath.dropFirst(prefix.count))
+                guard !innerRel.isEmpty else { return nil }
+                let mapped = stripX ? stripRaptXPrefix(innerRel) : innerRel
+                return try safeDestinationURL(baseDir: gameDir, relativePath: mapped)
+            }
+            if !stripX, prefix != "assets/game/", prefix.hasSuffix("game/") {
+                let basedirPrefix = String(prefix.dropLast("game/".count))
+                if basedirPrefix.isEmpty || cleanPath.hasPrefix(basedirPrefix) {
+                    let siblingRel = String(cleanPath.dropFirst(basedirPrefix.count))
+                    if shouldCopyBasedirSibling(siblingRel) {
+                        let containerDir = gameDir.deletingLastPathComponent()
+                        return try safeDestinationURL(baseDir: containerDir, relativePath: siblingRel)
+                    }
+                }
+            }
+            return nil
+        }
+        return try safeDestinationURL(baseDir: gameDir, relativePath: cleanPath)
+    }
+
+    private func shouldCopyBasedirSibling(_ rel: String) -> Bool {
+        guard !rel.isEmpty else { return false }
+        let parts = rel.split(separator: "/").map(String.init)
+        guard let top = parts.first?.lowercased() else { return false }
+        let excludedDirs: Set<String> = ["game", "renpy", "lib", "__macosx", "update", ".git"]
+        if excludedDirs.contains(top) || top.hasPrefix(".") || top.hasSuffix(".app") {
+            return false
+        }
+        let lower = rel.lowercased()
+        let excludedExts = [".exe", ".dll", ".so", ".dylib", ".bat", ".sh", ".py", ".pyc", ".pyo"]
+        return !excludedExts.contains(where: { lower.hasSuffix($0) })
+    }
+
+    private func safeDestinationURL(baseDir: URL, relativePath: String) throws -> URL {
         let clean = try sanitizeRelativePath(relativePath)
-        let dest = gameDir.appendingPathComponent(clean, isDirectory: false).standardizedFileURL
-        let base = gameDir.standardizedFileURL.path
+        let dest = baseDir.appendingPathComponent(clean, isDirectory: false).standardizedFileURL
+        let base = baseDir.standardizedFileURL.path
         guard dest.path.hasPrefix(base + "/") else {
             throw GameImportError.zipSlipDetected(relativePath)
         }

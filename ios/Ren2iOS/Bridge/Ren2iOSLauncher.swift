@@ -54,9 +54,11 @@ public final class Ren2iOSLauncher: NSObject {
         let gameDir = container.appendingPathComponent("game", isDirectory: true)
         let savesDir = container.appendingPathComponent("saves", isDirectory: true)
         let logsDir = container.appendingPathComponent("logs", isDirectory: true)
+        let charactersDir = container.appendingPathComponent("characters", isDirectory: true)
 
         try? FileManager.default.createDirectory(at: savesDir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: logsDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: charactersDir, withIntermediateDirectories: true)
 
         setenv("RENPY_HOST_BASEDIR", container.path, 1)
         setenv("RENPY_HOST_GAMEDIR", gameDir.path, 1)
