@@ -291,7 +291,7 @@ private struct KeyboardPanelView: View {
                 .pickerStyle(.segmented)
 
                 Button {
-                    if systemKeyboardVisible || ren2ios_sdl_is_system_keyboard_active() != 0 {
+                    if systemKeyboardVisible {
                         KeyboardOverlayHelper.hideSystemKeyboard()
                         systemKeyboardVisible = false
                     } else {

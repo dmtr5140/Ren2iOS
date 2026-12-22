@@ -1,4 +1,5 @@
 #include "SDLKeyBridge.h"
+#include "Ren2iOSEntryBridge.h"
 #include <string.h>
 
 #if REN2IOS_SDL_MAJOR == 3
@@ -36,6 +37,7 @@ void ren2ios_sdl_send_key(int scancode, int keycode, int modifiers, int is_down)
 }
 
 void ren2ios_sdl_show_system_keyboard(void) {
+    ren2ios_set_keyboard_suppressed(0);
     SDL_Window *win = SDL_GetKeyboardFocus();
     if (win) {
         SDL_StartTextInput(win);
@@ -52,6 +54,8 @@ void ren2ios_sdl_show_system_keyboard(void) {
 }
 
 void ren2ios_sdl_hide_system_keyboard(void) {
+    ren2ios_set_host_dismissing(1);
+    ren2ios_set_keyboard_suppressed(1);
     SDL_Window *win = SDL_GetKeyboardFocus();
     if (win) {
         SDL_StopTextInput(win);
@@ -66,6 +70,8 @@ void ren2ios_sdl_hide_system_keyboard(void) {
         }
         SDL_free(wins);
     }
+    ren2ios_force_end_editing();
+    ren2ios_set_host_dismissing(0);
 }
 
 int ren2ios_sdl_is_system_keyboard_active(void) {
@@ -111,11 +117,16 @@ void ren2ios_sdl_send_key(int scancode, int keycode, int modifiers, int is_down)
 }
 
 void ren2ios_sdl_show_system_keyboard(void) {
+    ren2ios_set_keyboard_suppressed(0);
     SDL_StartTextInput();
 }
 
 void ren2ios_sdl_hide_system_keyboard(void) {
+    ren2ios_set_host_dismissing(1);
+    ren2ios_set_keyboard_suppressed(1);
     SDL_StopTextInput();
+    ren2ios_force_end_editing();
+    ren2ios_set_host_dismissing(0);
 }
 
 int ren2ios_sdl_is_system_keyboard_active(void) {
