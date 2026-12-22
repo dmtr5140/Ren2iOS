@@ -109,6 +109,14 @@ private final class OverlayContainerViewController: UIViewController {
     let panelHost = UIHostingController(rootView: AnyView(EmptyView()))
     private var isPanelOpen = false
 
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        .landscape
+    }
+
+    override var prefersStatusBarHidden: Bool {
+        true
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear

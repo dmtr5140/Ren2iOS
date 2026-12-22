@@ -239,6 +239,37 @@ static void ren2ios_apply_landscape_geometry(void) {
     }
 }
 
+static void ren2ios_noop_keyboard_notif(id self, SEL _cmd, NSNotification *note) {
+    (void)self;
+    (void)_cmd;
+    (void)note;
+}
+
+static void ren2ios_restore_game_window_layout(void) {
+    if (!gRen2iOSLandscapeLocked) {
+        return;
+    }
+    ren2ios_apply_landscape_geometry();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:[UIWindowScene class]]) {
+                continue;
+            }
+            UIWindowScene *ws = (UIWindowScene *)scene;
+            for (UIWindow *win in ws.windows) {
+                if (win.windowLevel == UIWindowLevelNormal && !win.isHidden && win.rootViewController) {
+                    UIView *v = win.rootViewController.view;
+                    if (v && !CGRectEqualToRect(v.frame, win.bounds)) {
+                        v.frame = win.bounds;
+                    }
+                    [v setNeedsLayout];
+                    [v layoutIfNeeded];
+                }
+            }
+        }
+    });
+}
+
 static void ren2ios_install_orientation_hooks(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
@@ -267,6 +298,16 @@ static void ren2ios_install_orientation_hooks(void) {
             } else {
                 class_addMethod(sdlVC, sel, (IMP)ren2ios_vc_supported_orientations, "Q@:");
             }
+
+            // Prevent SDL2 from resizing/shifting its OpenGL/MetalANGLE view to portrait bounds on keyboard open/close.
+            Method mShow = class_getInstanceMethod(sdlVC, @selector(keyboardWillShow:));
+            if (mShow) {
+                method_setImplementation(mShow, (IMP)ren2ios_noop_keyboard_notif);
+            }
+            Method mHide = class_getInstanceMethod(sdlVC, @selector(keyboardWillHide:));
+            if (mHide) {
+                method_setImplementation(mHide, (IMP)ren2ios_noop_keyboard_notif);
+            }
         }
 
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
@@ -282,33 +323,19 @@ static void ren2ios_install_orientation_hooks(void) {
                     usingBlock:^(__unused NSNotification *note) {
             ren2ios_apply_landscape_geometry();
         }];
-        [nc addObserverForName:UIKeyboardDidHideNotification
-                        object:nil
-                         queue:[NSOperationQueue mainQueue]
-                    usingBlock:^(__unused NSNotification *note) {
-            if (!gRen2iOSLandscapeLocked) {
-                return;
-            }
-            ren2ios_apply_landscape_geometry();
-            dispatch_async(dispatch_get_main_queue(), ^{
-                for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-                    if (![scene isKindOfClass:[UIWindowScene class]]) {
-                        continue;
-                    }
-                    UIWindowScene *ws = (UIWindowScene *)scene;
-                    for (UIWindow *win in ws.windows) {
-                        if (win.windowLevel == UIWindowLevelNormal && !win.isHidden && win.rootViewController) {
-                            UIView *v = win.rootViewController.view;
-                            if (v && !CGRectEqualToRect(v.frame, win.bounds)) {
-                                v.frame = win.bounds;
-                            }
-                            [v setNeedsLayout];
-                            [v layoutIfNeeded];
-                        }
-                    }
-                }
-            });
-        }];
+        for (NSNotificationName kbdNotif in @[
+            UIKeyboardWillShowNotification,
+            UIKeyboardDidShowNotification,
+            UIKeyboardWillHideNotification,
+            UIKeyboardDidHideNotification,
+        ]) {
+            [nc addObserverForName:kbdNotif
+                            object:nil
+                             queue:[NSOperationQueue mainQueue]
+                        usingBlock:^(__unused NSNotification *note) {
+                ren2ios_restore_game_window_layout();
+            }];
+        }
     });
 }
 
