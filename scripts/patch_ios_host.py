@@ -61,19 +61,31 @@ def _write_text_writable(path: Path, text: str) -> None:
     _write_bytes_writable(path, text.encode("utf-8"))
 
 
-_ARGV_BASE_HOOK = (
+_ARGV_SHORT_HOOK = (
     '    host_basedir = os.environ.get("RENPY_HOST_BASEDIR")\n'
     '    if host_basedir:\n'
-    '        sys.argv = [sys.argv[0], host_basedir]'
-)
-_ARGV_MAIN_FILE_HOOK = (
-    _ARGV_BASE_HOOK
-    + '\n        # Shorten __main__.__file__ after renpy_base is resolved so\n'
+    '        # Shorten argv[0] and __main__.__file__ after renpy_base is resolved so\n'
     '        # tendo.singleton lockfile names never hit ENAMETOOLONG on deep paths.\n'
+    '        sys.argv = ["/ren2ios_main.py", host_basedir]\n'
     '        main_mod = sys.modules.get("__main__")\n'
     '        if main_mod is not None:\n'
     '            main_mod.__file__ = "/ren2ios_main.py"\n'
     '        sys.modules[__name__].__file__ = "/ren2ios_main.py"'
+)
+
+_PREV_HOOKS = (
+    '    host_basedir = os.environ.get("RENPY_HOST_BASEDIR")\n'
+    '    if host_basedir:\n'
+    '        sys.argv = [sys.argv[0], host_basedir]\n'
+    '        # Shorten __main__.__file__ after renpy_base is resolved so\n'
+    '        # tendo.singleton lockfile names never hit ENAMETOOLONG on deep paths.\n'
+    '        main_mod = sys.modules.get("__main__")\n'
+    '        if main_mod is not None:\n'
+    '            main_mod.__file__ = "/ren2ios_main.py"\n'
+    '        sys.modules[__name__].__file__ = "/ren2ios_main.py"',
+    '    host_basedir = os.environ.get("RENPY_HOST_BASEDIR")\n'
+    '    if host_basedir:\n'
+    '        sys.argv = [sys.argv[0], host_basedir]',
 )
 
 
@@ -81,14 +93,15 @@ def patch_base_main_py(main_py_path: Path) -> None:
     """Patch base/main.py (Python 2.7 & 3.12 compatible) to honor RENPY_HOST_* env vars."""
     text = main_py_path.read_text(encoding="utf-8")
     if "RENPY_HOST_GAMEDIR" in text:
-        if "/ren2ios_main.py" in text:
+        if 'sys.argv = ["/ren2ios_main.py", host_basedir]' in text:
             return
-        if _ARGV_BASE_HOOK not in text:
-            raise RuntimeError("Could not upgrade existing argv hook in base/main.py")
-        text = text.replace(_ARGV_BASE_HOOK, _ARGV_MAIN_FILE_HOOK, 1)
-        ast.parse(text, filename=str(main_py_path))
-        _write_text_writable(main_py_path, text)
-        return
+        for prev in _PREV_HOOKS:
+            if prev in text:
+                text = text.replace(prev, _ARGV_SHORT_HOOK, 1)
+                ast.parse(text, filename=str(main_py_path))
+                _write_text_writable(main_py_path, text)
+                return
+        raise RuntimeError("Could not upgrade existing argv hook in base/main.py")
 
     gamedir_hook = (
         'def path_to_gamedir(basedir, name):\n'
@@ -133,7 +146,7 @@ def patch_base_main_py(main_py_path: Path) -> None:
     bootstrap_call = "    renpy.bootstrap.bootstrap(renpy_base)"
     if bootstrap_call not in text:
         raise RuntimeError("Could not locate renpy.bootstrap.bootstrap(renpy_base) in base/main.py")
-    argv_hook = _ARGV_MAIN_FILE_HOOK + "\n\n" + bootstrap_call
+    argv_hook = _ARGV_SHORT_HOOK + "\n\n" + bootstrap_call
     text = text.replace(bootstrap_call, argv_hook, 1)
 
     # Validate syntax cleanly

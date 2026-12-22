@@ -55,7 +55,7 @@ def test_patch_base_main_py_shortens_main_file_and_preserves_renpy_base() -> Non
         patch_ios_host.patch_base_main_py(main_py)
 
         patched = main_py.read_text(encoding="utf-8")
-        assert patched.count("/ren2ios_main.py") == 2
+        assert patched.count('"/ren2ios_main.py"') == 3
         assert patched.count("RENPY_HOST_GAMEDIR") == 1
         ast.parse(patched, filename=str(main_py))
 
@@ -104,7 +104,8 @@ def test_patch_base_main_py_shortens_main_file_and_preserves_renpy_base() -> Non
 
         assert captured["renpy_base"] == str(bundle_dir)
         assert captured["main_file"] == "/ren2ios_main.py"
-        assert captured["argv"][1] == "/vault/test-uuid"
-        # Lockfile filename like tendo.singleton produces must stay tiny (< 255 bytes)
-        lock_name = os.path.splitext(os.path.abspath(captured["main_file"]))[0].replace("/", "-") + "-.lock"
-        assert len(lock_name) < 32
+        assert captured["argv"] == ["/ren2ios_main.py", "/vault/test-uuid"]
+        # Lockfile filename like tendo.singleton produces (via sys.argv[0] or __main__.__file__) must stay tiny (< 32 bytes)
+        for src in (captured["argv"][0], captured["main_file"]):
+            lock_name = os.path.splitext(os.path.abspath(src))[0].replace("/", "-") + "-.lock"
+            assert len(lock_name) < 32
