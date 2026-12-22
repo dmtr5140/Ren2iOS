@@ -22,6 +22,31 @@ enum RpycInspector {
     static let rpc2HeaderSize = 46
     static let maxDecompressedBytes = 64 * 1024 * 1024  // 64 MiB zip-bomb limit
 
+    /// Parses the archive index offset from an RPA-3.0 / RPA-2.0 header line.
+    static func parseRpaIndexOffset(headerData: Data) -> UInt64? {
+        guard let nlIdx = headerData.firstIndex(of: 0x0A) else { return nil }
+        guard let line = String(data: headerData.subdata(in: 0..<nlIdx), encoding: .ascii) else {
+            return nil
+        }
+        let parts = line.split(separator: " ")
+        guard parts.count >= 2, (parts[0] == "RPA-3.0" || parts[0] == "RPA-2.0") else {
+            return nil
+        }
+        return UInt64(parts[1], radix: 16)
+    }
+
+    /// Inspects a zlib-compressed RPA index buffer to infer Python major version (2 vs 3).
+    static func inspectRpaIndex(compressedIndex: Data) -> Int? {
+        guard let decompressed = try? safeZlibDecompress(compressedIndex, maxBytes: maxDecompressedBytes) else {
+            return nil
+        }
+        let scan = scanPickleOpcodes(decompressed)
+        if let proto = scan.protocolVersion, proto >= 3 {
+            return 3
+        }
+        return scan.pyMajor
+    }
+
     static func inspect(data: Data) -> RpycInspectionResult {
         guard !data.isEmpty else {
             return RpycInspectionResult(

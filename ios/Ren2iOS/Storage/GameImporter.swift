@@ -131,15 +131,40 @@ final class StreamingZipReader {
 
     private struct ScanLimitReached: Error {}
 
-    /// Streams an .rpa (or large entry) with O(1) memory to detect the first RENPY RPC2 payload.
+    /// Streams an .rpa (or large entry) with O(1) memory to inspect its RPA index or first RENPY RPC2 payload.
     func scanEntryForRpc2(_ entry: Entry, maxScanBytes: Int = 64 * 1024 * 1024) -> Int? {
+        // Fast O(1) seek for uncompressed (stored) RPA entries inside ZIP/APK
+        let headerBytes = (try? readEntryPrefix(entry, maxBytes: 64)) ?? Data()
+        let rpaIndexOffset = RpycInspector.parseRpaIndexOffset(headerData: headerBytes)
+        if entry.compressionMethod == 0,
+           let idxOff = rpaIndexOffset,
+           idxOff < entry.uncompressedSize
+        {
+            let tailLen = entry.uncompressedSize - idxOff
+            if tailLen > 0, tailLen <= 16 * 1024 * 1024,
+               let compressedIndex = try? readStoredSlice(entry, offset: idxOff, count: Int(tailLen)),
+               let py = RpycInspector.inspectRpaIndex(compressedIndex: compressedIndex)
+            {
+                return py
+            }
+        }
+
         var window = Data()
-        var scanned = 0
+        var indexTail = Data()
+        var scanned: UInt64 = 0
         let windowCap = 1024 * 1024
+        let shouldCaptureIndex = (rpaIndexOffset != nil && entry.uncompressedSize <= UInt64(maxScanBytes))
 
         do {
             try streamEntry(entry) { chunk in
-                scanned += chunk.count
+                let chunkStart = scanned
+                scanned += UInt64(chunk.count)
+                if shouldCaptureIndex, let idxOff = rpaIndexOffset, scanned > idxOff {
+                    let sliceStart = idxOff > chunkStart ? Int(idxOff - chunkStart) : 0
+                    if sliceStart < chunk.count && indexTail.count < 16 * 1024 * 1024 {
+                        indexTail.append(chunk[sliceStart..<chunk.count])
+                    }
+                }
                 window.append(chunk)
 
                 if let range = window.range(of: RpycInspector.rpc2Magic) {
@@ -159,14 +184,17 @@ final class StreamingZipReader {
                     window.removeSubrange(0..<(window.count - 64))
                 }
 
-                if scanned >= maxScanBytes {
+                if scanned >= UInt64(maxScanBytes) {
                     throw ScanLimitReached()
                 }
             }
         } catch let found as FoundRpycPythonMajor {
             return found.pyMajor
         } catch {
-            return nil
+            // Fall through to RPA index check if we reached limit after capturing or failed
+        }
+        if !indexTail.isEmpty, let py = RpycInspector.inspectRpaIndex(compressedIndex: indexTail) {
+            return py
         }
         return nil
     }
@@ -186,7 +214,7 @@ final class StreamingZipReader {
         }
     }
 
-    private func streamEntry(_ entry: Entry, onChunk: (Data) throws -> Void) throws {
+    private func dataStartOffset(for entry: Entry) throws -> UInt64 {
         try handle.seek(toOffset: entry.localHeaderOffset)
         let lfh = try readExact(30)
         guard lfh.count == 30, readUInt32(lfh, 0) == 0x04034B50 else {
@@ -194,20 +222,50 @@ final class StreamingZipReader {
         }
         let nameLen = Int(readUInt16(lfh, 26))
         let extraLen = Int(readUInt16(lfh, 28))
-        let dataStart = entry.localHeaderOffset + 30 + UInt64(nameLen) + UInt64(extraLen)
+        return entry.localHeaderOffset + 30 + UInt64(nameLen) + UInt64(extraLen)
+    }
+
+    private func readStoredSlice(_ entry: Entry, offset: UInt64, count: Int) throws -> Data {
+        let start = try dataStartOffset(for: entry)
+        try handle.seek(toOffset: start + offset)
+        return try readExact(count)
+    }
+
+    private func readEntryPrefix(_ entry: Entry, maxBytes: Int) throws -> Data {
+        var collected = Data()
+        struct PrefixDone: Error {}
+        do {
+            try streamEntry(entry) { chunk in
+                let need = maxBytes - collected.count
+                if need > 0 {
+                    collected.append(chunk.prefix(need))
+                }
+                if collected.count >= maxBytes {
+                    throw PrefixDone()
+                }
+            }
+        } catch is PrefixDone {}
+        return collected
+    }
+
+    private func streamEntry(_ entry: Entry, onChunk: (Data) throws -> Void) throws {
+        let dataStart = try dataStartOffset(for: entry)
         try handle.seek(toOffset: dataStart)
 
         if entry.compressionMethod == 0 {
             var remaining = entry.compressedSize
-            let chunkCap: UInt64 = 128 * 1024
+            let chunkCap: UInt64 = 256 * 1024
             while remaining > 0 {
-                let toRead = Int(min(chunkCap, remaining))
-                let data = try handle.read(upToCount: toRead) ?? Data()
-                if data.isEmpty {
-                    throw GameImportError.invalidArchive("Unexpected EOF in stored entry \(entry.name)")
+                let consumed: UInt64 = try autoreleasepool {
+                    let toRead = Int(min(chunkCap, remaining))
+                    let data = try handle.read(upToCount: toRead) ?? Data()
+                    if data.isEmpty {
+                        throw GameImportError.invalidArchive("Unexpected EOF in stored entry \(entry.name)")
+                    }
+                    try onChunk(data)
+                    return UInt64(data.count)
                 }
-                try onChunk(data)
-                remaining -= UInt64(data.count)
+                remaining -= consumed
             }
             return
         }
@@ -224,42 +282,45 @@ final class StreamingZipReader {
         defer { inflateEnd(&stream) }
 
         var remainingIn = entry.compressedSize
-        let inChunkSize = 64 * 1024
-        let outChunkSize = 128 * 1024
+        let inChunkSize = 256 * 1024
+        let outChunkSize = 512 * 1024
         var outBuffer = [UInt8](repeating: 0, count: outChunkSize)
 
         while remainingIn > 0 {
-            let toRead = Int(min(UInt64(inChunkSize), remainingIn))
-            let inData = try handle.read(upToCount: toRead) ?? Data()
-            if inData.isEmpty {
-                throw GameImportError.invalidArchive("Unexpected EOF in deflated entry \(entry.name)")
-            }
-            remainingIn -= UInt64(inData.count)
+            let streamDone: Bool = try autoreleasepool {
+                let toRead = Int(min(UInt64(inChunkSize), remainingIn))
+                let inData = try handle.read(upToCount: toRead) ?? Data()
+                if inData.isEmpty {
+                    throw GameImportError.invalidArchive("Unexpected EOF in deflated entry \(entry.name)")
+                }
+                remainingIn -= UInt64(inData.count)
 
-            var streamDone = false
-            try inData.withUnsafeBytes { rawIn in
-                guard let inPtr = rawIn.bindMemory(to: Bytef.self).baseAddress else { return }
-                stream.next_in = UnsafeMutablePointer(mutating: inPtr)
-                stream.avail_in = uInt(inData.count)
+                var done = false
+                try inData.withUnsafeBytes { rawIn in
+                    guard let inPtr = rawIn.bindMemory(to: Bytef.self).baseAddress else { return }
+                    stream.next_in = UnsafeMutablePointer(mutating: inPtr)
+                    stream.avail_in = uInt(inData.count)
 
-                while stream.avail_in > 0 && !streamDone {
-                    let rc: Int32 = outBuffer.withUnsafeMutableBytes { rawOut in
-                        stream.next_out = rawOut.bindMemory(to: Bytef.self).baseAddress
-                        stream.avail_out = uInt(outChunkSize)
-                        return inflate(&stream, Z_NO_FLUSH)
-                    }
-                    let produced = outChunkSize - Int(stream.avail_out)
-                    if produced > 0 {
-                        try onChunk(Data(outBuffer[0..<produced]))
-                    }
-                    if rc == Z_STREAM_END {
-                        streamDone = true
-                        break
-                    }
-                    if rc != Z_OK && rc != Z_BUF_ERROR {
-                        throw GameImportError.invalidArchive("zlib inflate failed (\(rc)) in \(entry.name)")
+                    while stream.avail_in > 0 && !done {
+                        let rc: Int32 = outBuffer.withUnsafeMutableBytes { rawOut in
+                            stream.next_out = rawOut.bindMemory(to: Bytef.self).baseAddress
+                            stream.avail_out = uInt(outChunkSize)
+                            return inflate(&stream, Z_NO_FLUSH)
+                        }
+                        let produced = outChunkSize - Int(stream.avail_out)
+                        if produced > 0 {
+                            try onChunk(Data(outBuffer[0..<produced]))
+                        }
+                        if rc == Z_STREAM_END {
+                            done = true
+                            break
+                        }
+                        if rc != Z_OK && rc != Z_BUF_ERROR {
+                            throw GameImportError.invalidArchive("zlib inflate failed (\(rc)) in \(entry.name)")
+                        }
                     }
                 }
+                return done
             }
             if streamDone { break }
         }
@@ -658,9 +719,16 @@ final class GameImporter {
 
         // Streaming fallback: scan .rpa archives of any size without loading entire file into RAM
         if pyMajor == nil {
-            let rpaCandidates = names.filter { $0.hasPrefix(prefix) && $0.lowercased().hasSuffix(".rpa") }.sorted()
+            let rpaCandidates = names
+                .filter { $0.hasPrefix(prefix) && $0.lowercased().hasSuffix(".rpa") }
+                .sorted { a, b in
+                    let pA = rpaScanPriority(a)
+                    let pB = rpaScanPriority(b)
+                    if pA != pB { return pA < pB }
+                    return a < b
+                }
             for rpaName in rpaCandidates {
-                if let py = scanRpa(rpaName) {
+                if let py = autoreleasepool(invoking: { scanRpa(rpaName) }) {
                     pyMajor = py
                     break
                 }
@@ -749,9 +817,39 @@ final class GameImporter {
         return nil
     }
 
+    private func rpaScanPriority(_ path: String) -> Int {
+        let name = (path as NSString).lastPathComponent.lowercased()
+        if name.contains("script") { return 0 }
+        if name == "data.rpa" || name == "code.rpa" || name.contains("patch") { return 1 }
+        if name.contains("image") || name.contains("audio") || name.contains("voice")
+            || name.contains("video") || name.contains("music") || name.contains("movie")
+        {
+            return 3
+        }
+        return 2
+    }
+
     private func scanDirectoryRpaForRpc2(at url: URL, maxScanBytes: Int = 64 * 1024 * 1024) -> Int? {
         guard let fh = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? fh.close() }
+
+        let fileSize = (try? fh.seekToEnd()) ?? 0
+        try? fh.seek(toOffset: 0)
+        if let head = try? fh.read(upToCount: 64),
+           let idxOff = RpycInspector.parseRpaIndexOffset(headerData: head),
+           idxOff < fileSize
+        {
+            let tailLen = fileSize - idxOff
+            if tailLen > 0, tailLen <= 16 * 1024 * 1024 {
+                try? fh.seek(toOffset: idxOff)
+                if let compressed = try? fh.read(upToCount: Int(tailLen)),
+                   let py = RpycInspector.inspectRpaIndex(compressedIndex: compressed)
+                {
+                    return py
+                }
+            }
+        }
+        try? fh.seek(toOffset: 0)
 
         var window = Data()
         var scanned = 0
@@ -759,21 +857,27 @@ final class GameImporter {
         let windowCap = 1024 * 1024
 
         while scanned < maxScanBytes {
-            guard let chunk = try? fh.read(upToCount: chunkCap), !chunk.isEmpty else { break }
-            scanned += chunk.count
-            window.append(chunk)
+            let foundPy: Int? = autoreleasepool {
+                guard let chunk = try? fh.read(upToCount: chunkCap), !chunk.isEmpty else { return -1 }
+                scanned += chunk.count
+                window.append(chunk)
 
-            if let range = window.range(of: RpycInspector.rpc2Magic) {
-                if window.count - range.lowerBound >= RpycInspector.rpc2HeaderSize {
-                    let slice = window.subdata(in: range.lowerBound..<window.count)
-                    let info = RpycInspector.inspect(data: slice)
-                    if let py = info.pyMajor { return py }
+                if let range = window.range(of: RpycInspector.rpc2Magic) {
+                    if window.count - range.lowerBound >= RpycInspector.rpc2HeaderSize {
+                        let slice = window.subdata(in: range.lowerBound..<window.count)
+                        let info = RpycInspector.inspect(data: slice)
+                        if let py = info.pyMajor { return py }
+                    }
+                    if range.lowerBound > 0 && window.count > windowCap {
+                        window.removeSubrange(0..<range.lowerBound)
+                    }
+                } else if window.count > 64 {
+                    window.removeSubrange(0..<(window.count - 64))
                 }
-                if range.lowerBound > 0 && window.count > windowCap {
-                    window.removeSubrange(0..<range.lowerBound)
-                }
-            } else if window.count > 64 {
-                window.removeSubrange(0..<(window.count - 64))
+                return nil
+            }
+            if let foundPy {
+                return foundPy > 0 ? foundPy : nil
             }
         }
         return nil
@@ -849,23 +953,25 @@ final class GameImporter {
         guard !files.isEmpty else { throw GameImportError.noGameContentFound }
 
         for (idx, item) in files.enumerated() {
-            let dest = item.1
-            let parent = dest.deletingLastPathComponent()
-            if !fm.fileExists(atPath: parent.path) {
-                try fm.createDirectory(at: parent, withIntermediateDirectories: true)
-            }
-            if fm.fileExists(atPath: dest.path) {
-                try fm.removeItem(at: dest)
-            }
-            try fm.copyItem(at: item.0, to: dest)
-            if idx % 20 == 0 || idx + 1 == files.count {
-                progressHandler(
-                    Double(idx + 1) / Double(files.count),
-                    LocalizationManager.translateSync(
-                        "Копирование \(idx + 1)/\(files.count)...",
-                        "Copying \(idx + 1)/\(files.count)..."
+            try autoreleasepool {
+                let dest = item.1
+                let parent = dest.deletingLastPathComponent()
+                if !fm.fileExists(atPath: parent.path) {
+                    try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+                }
+                if fm.fileExists(atPath: dest.path) {
+                    try fm.removeItem(at: dest)
+                }
+                try fm.copyItem(at: item.0, to: dest)
+                if idx % 20 == 0 || idx + 1 == files.count {
+                    progressHandler(
+                        Double(idx + 1) / Double(files.count),
+                        LocalizationManager.translateSync(
+                            "Копирование \(idx + 1)/\(files.count)...",
+                            "Copying \(idx + 1)/\(files.count)..."
+                        )
                     )
-                )
+                }
             }
         }
         return coverCandidate.flatMap { try? Data(contentsOf: $0) }
@@ -929,15 +1035,17 @@ final class GameImporter {
         guard !matched.isEmpty else { throw GameImportError.noGameContentFound }
 
         for (idx, pair) in matched.enumerated() {
-            try reader.extractEntry(pair.0, to: pair.1)
-            if idx % 20 == 0 || idx + 1 == matched.count {
-                progressHandler(
-                    Double(idx + 1) / Double(matched.count),
-                    LocalizationManager.translateSync(
-                        "Распаковка \(idx + 1)/\(matched.count)...",
-                        "Extracting \(idx + 1)/\(matched.count)..."
+            try autoreleasepool {
+                try reader.extractEntry(pair.0, to: pair.1)
+                if idx % 20 == 0 || idx + 1 == matched.count {
+                    progressHandler(
+                        Double(idx + 1) / Double(matched.count),
+                        LocalizationManager.translateSync(
+                            "Распаковка \(idx + 1)/\(matched.count)...",
+                            "Extracting \(idx + 1)/\(matched.count)..."
+                        )
                     )
-                )
+                }
             }
         }
 
