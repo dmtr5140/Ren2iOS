@@ -11,6 +11,10 @@ public final class Ren2iOSLauncher: NSObject {
     private var launcherWindow: UIWindow?
     private var selectedGame: GameEntry?
 
+    var currentRootViewController: UIViewController? {
+        launcherWindow?.rootViewController
+    }
+
     private override init() {
         super.init()
     }
@@ -19,8 +23,14 @@ public final class Ren2iOSLauncher: NSObject {
         shared.runLauncherLoop()
     }
 
+    @objc public class func handleExternalFileURL(_ url: URL) {
+        PendingImportManager.shared.enqueueIncomingURL(url)
+    }
+
     private func runLauncherLoop() {
         AppLockManager.shared.registerLifecycleObservers()
+        ren2ios_install_open_url_hook()
+        PendingImportManager.shared.scanDocumentsInbox()
 
         let window: UIWindow
         if let scene = AppLockManager.activeWindowScene() {

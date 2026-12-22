@@ -8,9 +8,50 @@ static BOOL gRen2iOSLandscapeLocked = NO;
 
 typedef UIInterfaceOrientationMask (*AppOrientIMP)(id, SEL, UIApplication *, UIWindow *);
 typedef UIInterfaceOrientationMask (*VCOrientIMP)(id, SEL);
+typedef BOOL (*AppOpenURLIMP)(id, SEL, UIApplication *, NSURL *, NSDictionary<UIApplicationOpenURLOptionsKey, id> *);
 
 static AppOrientIMP gOrigAppOrientIMP = NULL;
 static VCOrientIMP gOrigVCOrientIMP = NULL;
+static AppOpenURLIMP gOrigAppOpenURLIMP = NULL;
+
+static BOOL ren2ios_app_open_url(
+    id self,
+    SEL _cmd,
+    UIApplication *application,
+    NSURL *url,
+    NSDictionary<UIApplicationOpenURLOptionsKey, id> *options
+) {
+    if (url && !gRen2iOSLandscapeLocked) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [Ren2iOSLauncher handleExternalFileURL:url];
+        });
+        return YES;
+    }
+    if (gOrigAppOpenURLIMP) {
+        return gOrigAppOpenURLIMP(self, _cmd, application, url, options);
+    }
+    return NO;
+}
+
+void ren2ios_install_open_url_hook(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        id<UIApplicationDelegate> delegate = UIApplication.sharedApplication.delegate;
+        if (!delegate) {
+            return;
+        }
+        Class cls = [delegate class];
+        SEL sel = @selector(application:openURL:options:);
+        Method m = class_getInstanceMethod(cls, sel);
+        if (m) {
+            gOrigAppOpenURLIMP = (AppOpenURLIMP)method_setImplementation(
+                m, (IMP)ren2ios_app_open_url
+            );
+        } else {
+            class_addMethod(cls, sel, (IMP)ren2ios_app_open_url, "B@:@@@");
+        }
+    });
+}
 
 static UIInterfaceOrientationMask ren2ios_app_supported_orientations(
     id self, SEL _cmd, UIApplication *application, UIWindow *window

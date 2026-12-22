@@ -28,10 +28,9 @@ struct GameSettingsSheet: View {
                         }
                     }
                     Button("Выбрать из Файлов") {
-                        NativePickerPresenter.shared.pickFiles(types: [.image], asCopy: false) { url in
+                        NativePickerPresenter.shared.pickFiles(types: [.image], asCopy: true) { url in
                             guard let url else { return }
-                            let accessed = url.startAccessingSecurityScopedResource()
-                            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                            defer { GameImporter.shared.cleanupTempImportIfNeeded(url: url) }
                             if let data = try? Data(contentsOf: url) {
                                 try? store.saveCover(for: game.id, rawImageData: data)
                             }

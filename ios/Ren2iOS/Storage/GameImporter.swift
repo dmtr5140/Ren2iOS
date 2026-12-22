@@ -1,4 +1,6 @@
+import Combine
 import Foundation
+import UIKit
 import zlib
 
 enum GameImportError: LocalizedError {
@@ -480,6 +482,9 @@ final class GameImporter {
         precheck: ImportPrecheckResult,
         progressHandler: @escaping @Sendable (Double, String) -> Void
     ) async throws -> GameEntry {
+        defer {
+            cleanupTempImportIfNeeded(url: precheck.sourceURL)
+        }
         let store = await MainActor.run { CatalogStore.shared }
         let vaultRoot = await MainActor.run { store.vaultRoot }
         try await MainActor.run { try store.ensureBaseDirectories() }
@@ -963,10 +968,99 @@ final class GameImporter {
         }
     }
 
+    func cleanupTempImportIfNeeded(url: URL) {
+        let resolved = url.resolvingSymlinksInPath().path
+        let tmpRoot = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+        let inboxMarker = "/Documents/Inbox/"
+        let isManagedTemp = resolved.hasPrefix(tmpRoot + "/")
+            && (resolved.contains("-Inbox/") || resolved.contains("/ren2ios-paste/") || resolved.contains("/ren2ios-inbox/"))
+        if isManagedTemp || resolved.contains(inboxMarker) {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
     private func isCoverPath(_ cleanPath: String) -> Bool {
         cleanPath.hasSuffix("gui/window_icon.png")
             || cleanPath.hasSuffix("gui/main_menu.png")
             || cleanPath.hasSuffix("presplash.png")
             || (cleanPath.contains("ic_launcher") && cleanPath.hasSuffix(".png"))
+    }
+}
+
+/// Manages incoming files shared via "Open in Ren2iOS" (CFBundleDocumentTypes / Documents/Inbox).
+@MainActor
+final class PendingImportManager: ObservableObject {
+    static let shared = PendingImportManager()
+
+    @Published private(set) var pendingQueueVersion: Int = 0
+    private var queue: [URL] = []
+
+    private init() {
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.scanDocumentsInbox()
+            }
+        }
+    }
+
+    func dequeueNext() -> URL? {
+        guard !queue.isEmpty else { return nil }
+        return queue.removeFirst()
+    }
+
+    func scanDocumentsInbox() {
+        let fm = FileManager.default
+        guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let inboxDir = docs.appendingPathComponent("Inbox", isDirectory: true)
+        guard let items = try? fm.contentsOfDirectory(
+            at: inboxDir,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return
+        }
+        for item in items {
+            enqueueIncomingURL(item)
+        }
+    }
+
+    func enqueueIncomingURL(_ url: URL) {
+        let fm = FileManager.default
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+
+        var isDirObj: ObjCBool = false
+        let coordinator = NSFileCoordinator()
+        var coordError: NSError?
+        var stagedURL: URL?
+
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordError) { coordinatedURL in
+            guard fm.fileExists(atPath: coordinatedURL.path, isDirectory: &isDirObj) else { return }
+            if isDirObj.boolValue {
+                stagedURL = url
+                return
+            }
+            let stagingDir = fm.temporaryDirectory
+                .appendingPathComponent("ren2ios-inbox", isDirectory: true)
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try? fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+            let dest = stagingDir.appendingPathComponent(coordinatedURL.lastPathComponent)
+            try? fm.removeItem(at: dest)
+            if (try? fm.copyItem(at: coordinatedURL, to: dest)) != nil {
+                stagedURL = dest
+            }
+        }
+
+        if let stagedURL {
+            if url.resolvingSymlinksInPath().path.contains("/Documents/Inbox/") {
+                try? fm.removeItem(at: url)
+            }
+            queue.append(stagedURL)
+            pendingQueueVersion += 1
+        }
     }
 }

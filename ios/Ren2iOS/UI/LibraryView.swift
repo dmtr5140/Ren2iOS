@@ -106,6 +106,7 @@ private enum LibraryAlertItem: Identifiable {
 
 struct LibraryView: View {
     @ObservedObject private var store = CatalogStore.shared
+    @ObservedObject private var pendingImports = PendingImportManager.shared
 
     @State private var settingsGame: GameEntry?
 
@@ -122,16 +123,6 @@ struct LibraryView: View {
 
     private var appDisplayTitle: String {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String) ?? "Ren2iOS"
-    }
-
-    private var supportedArchiveTypes: [UTType] {
-        var types: [UTType] = [.zip, .archive, .data]
-        for ext in ["apk", "xapk", "apks", "obb"] {
-            if let ut = UTType(filenameExtension: ext) {
-                types.append(ut)
-            }
-        }
-        return types
     }
 
     var body: some View {
@@ -205,18 +196,24 @@ struct LibraryView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
                         Button {
-                            NativePickerPresenter.shared.pickFiles(types: supportedArchiveTypes, asCopy: false) { url in
-                                if let url { handlePickedURL(url) }
-                            }
+                            NativePickerPresenter.shared.pickArchiveCopy { handlePickOutcome($0) }
                         } label: {
-                            Label("Импорт файла (.apk / .zip)", systemImage: "doc.zipper")
+                            Label("Выбрать файл (.zip / .apk)", systemImage: "doc.zipper")
                         }
                         Button {
-                            NativePickerPresenter.shared.pickFiles(types: [.folder], asCopy: false) { url in
-                                if let url { handlePickedURL(url) }
-                            }
+                            NativePickerPresenter.shared.pickArchiveClassicImport { handlePickOutcome($0) }
                         } label: {
-                            Label("Импорт папки", systemImage: "folder")
+                            Label("Классический выбор (iOS 15)", systemImage: "doc.badge.plus")
+                        }
+                        Button {
+                            NativePickerPresenter.shared.pasteFileFromClipboard { handlePickOutcome($0) }
+                        } label: {
+                            Label("Вставить из буфера обмена", systemImage: "doc.on.clipboard")
+                        }
+                        Button {
+                            NativePickerPresenter.shared.pickFolder { handlePickOutcome($0) }
+                        } label: {
+                            Label("Выбрать папку игры", systemImage: "folder")
                         }
                     } label: {
                         Image(systemName: "plus")
@@ -227,6 +224,13 @@ struct LibraryView: View {
             }
         }
         .navigationViewStyle(.stack)
+        .onAppear {
+            PendingImportManager.shared.scanDocumentsInbox()
+            consumePendingImportIfReady()
+        }
+        .onChange(of: pendingImports.pendingQueueVersion) { _ in
+            consumePendingImportIfReady()
+        }
         .sheet(item: $settingsGame) { game in
             GameSettingsSheet(game: game) {
                 settingsGame = nil
@@ -241,13 +245,18 @@ struct LibraryView: View {
                     primaryButton: .default(Text("Всё равно импортировать")) {
                         startImport(precheck: pre)
                     },
-                    secondaryButton: .cancel(Text("Отмена"))
+                    secondaryButton: .cancel(Text("Отмена")) {
+                        GameImporter.shared.cleanupTempImportIfNeeded(url: pre.sourceURL)
+                        consumePendingImportIfReady()
+                    }
                 )
             case .error(let msg):
                 return Alert(
                     title: Text("Ошибка"),
                     message: Text(msg),
-                    dismissButton: .cancel(Text("ОК"))
+                    dismissButton: .cancel(Text("ОК")) {
+                        consumePendingImportIfReady()
+                    }
                 )
             }
         }
@@ -277,7 +286,7 @@ struct LibraryView: View {
     }
 
     private var emptyStateView: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             Spacer()
             Image(systemName: "gamecontroller.fill")
                 .font(.system(size: 52))
@@ -285,13 +294,90 @@ struct LibraryView: View {
             Text("Библиотека пуста")
                 .font(.headline)
                 .foregroundColor(.white)
-            Text("Нажми «+», чтобы импортировать .apk, .zip или распакованную папку игры из «Файлов».")
+            Text("Выбери .zip / .apk любым удобным способом:")
                 .font(.subheadline)
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
+                .padding(.horizontal, 28)
+
+            VStack(spacing: 10) {
+                Button {
+                    NativePickerPresenter.shared.pickArchiveCopy { handlePickOutcome($0) }
+                } label: {
+                    Label("Выбрать файл (.zip / .apk)", systemImage: "doc.zipper")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.white)
+                        .frame(maxWidth: 280)
+                        .padding(.vertical, 12)
+                        .background(Color(red: 0.38, green: 0.43, blue: 0.94))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+
+                Button {
+                    NativePickerPresenter.shared.pickArchiveClassicImport { handlePickOutcome($0) }
+                } label: {
+                    Label("Классический выбор (iOS 15)", systemImage: "doc.badge.plus")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundColor(.white)
+                        .frame(maxWidth: 280)
+                        .padding(.vertical, 10)
+                        .background(Color.white.opacity(0.10))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+
+                Button {
+                    NativePickerPresenter.shared.pasteFileFromClipboard { handlePickOutcome($0) }
+                } label: {
+                    Label("Вставить файл из буфера", systemImage: "doc.on.clipboard")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundColor(.white)
+                        .frame(maxWidth: 280)
+                        .padding(.vertical, 10)
+                        .background(Color.white.opacity(0.10))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+
+                Button {
+                    NativePickerPresenter.shared.pickFolder { handlePickOutcome($0) }
+                } label: {
+                    Label("Выбрать папку игры", systemImage: "folder")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundColor(.white.opacity(0.85))
+                        .frame(maxWidth: 280)
+                        .padding(.vertical, 10)
+                        .background(Color.white.opacity(0.07))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+            .disabled(isImporting)
+            .padding(.top, 4)
+
+            Text("Также можно открыть архив в «Файлах» → «Поделиться» → Ren2iOS.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
                 .padding(.horizontal, 36)
+                .padding(.top, 4)
             Spacer()
         }
+    }
+
+    private func handlePickOutcome(_ outcome: FilePickOutcome) {
+        switch outcome {
+        case .picked(let url):
+            handlePickedURL(url)
+        case .cancelled:
+            break
+        case .failed(let message):
+            activeAlert = .error(message)
+        }
+    }
+
+    private func consumePendingImportIfReady() {
+        guard !isImporting, activeAlert == nil, let nextURL = PendingImportManager.shared.dequeueNext() else {
+            return
+        }
+        handlePickedURL(nextURL)
     }
 
     private func handlePickedURL(_ url: URL) {
@@ -311,6 +397,7 @@ struct LibraryView: View {
                     }
                 }
             } catch {
+                GameImporter.shared.cleanupTempImportIfNeeded(url: url)
                 await MainActor.run {
                     self.isImporting = false
                     self.activeAlert = .error(error.localizedDescription)
@@ -334,6 +421,7 @@ struct LibraryView: View {
                 }
                 await MainActor.run {
                     self.isImporting = false
+                    self.consumePendingImportIfReady()
                 }
             } catch {
                 await MainActor.run {

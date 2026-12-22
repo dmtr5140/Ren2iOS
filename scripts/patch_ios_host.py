@@ -126,6 +126,19 @@ def patch_info_plist(
     plist["Ren2iOSEngineVersion"] = engine_version
     plist["Ren2iOSPythonMajor"] = int(py_major)
     plist["Ren2iOSSdlMajor"] = int(sdl_major)
+    plist["CFBundleDocumentTypes"] = [
+        {
+            "CFBundleTypeName": "Ren2iOS Game Archive",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": [
+                "public.zip-archive",
+                "public.archive",
+                "com.pkware.zip-archive",
+                "public.data",
+            ],
+        }
+    ]
     plist["UISupportedInterfaceOrientations"] = [
         "UIInterfaceOrientationPortrait",
         "UIInterfaceOrientationLandscapeRight",
