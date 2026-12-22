@@ -7,10 +7,54 @@
 static BOOL gRen2iOSLandscapeLocked = NO;
 static __weak UIWindowScene *gRen2iOSPrimaryScene = nil;
 
+typedef void (*WinMakeKeyIMP)(UIWindow *, SEL);
+typedef void (*WinSetRootVCIMP)(UIWindow *, SEL, UIViewController *);
+
+static WinMakeKeyIMP gOrigWinMakeKeyIMP = NULL;
+static WinSetRootVCIMP gOrigWinSetRootVCIMP = NULL;
+
+static void ren2ios_win_set_root_vc(UIWindow *self, SEL _cmd, UIViewController *vc) {
+    if (gRen2iOSPrimaryScene && self.windowScene == nil) {
+        self.windowScene = gRen2iOSPrimaryScene;
+    }
+    if (gOrigWinSetRootVCIMP) {
+        gOrigWinSetRootVCIMP(self, _cmd, vc);
+    }
+}
+
+static void ren2ios_win_make_key_and_visible(UIWindow *self, SEL _cmd) {
+    if (gRen2iOSPrimaryScene && self.windowScene == nil) {
+        self.windowScene = gRen2iOSPrimaryScene;
+    }
+    if (gOrigWinMakeKeyIMP) {
+        gOrigWinMakeKeyIMP(self, _cmd);
+    }
+}
+
+static void ren2ios_install_window_scene_hooks(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        Class cls = [UIWindow class];
+        Method mRoot = class_getInstanceMethod(cls, @selector(setRootViewController:));
+        if (mRoot) {
+            gOrigWinSetRootVCIMP = (WinSetRootVCIMP)method_setImplementation(
+                mRoot, (IMP)ren2ios_win_set_root_vc
+            );
+        }
+        Method mKey = class_getInstanceMethod(cls, @selector(makeKeyAndVisible));
+        if (mKey) {
+            gOrigWinMakeKeyIMP = (WinMakeKeyIMP)method_setImplementation(
+                mKey, (IMP)ren2ios_win_make_key_and_visible
+            );
+        }
+    });
+}
+
 static void ren2ios_attach_orphan_windows_to_scene(UIWindowScene *scene) {
     if (!scene) {
         return;
     }
+    ren2ios_install_window_scene_hooks();
     for (UIWindow *win in UIApplication.sharedApplication.windows) {
         if (win.windowScene == nil) {
             win.windowScene = scene;

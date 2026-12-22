@@ -9,9 +9,30 @@ import hashlib
 import plistlib
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+
+from mod_shims import install_mod_libs
+
+
+def detect_xcode_major() -> Optional[int]:
+    """Return installed Xcode major version if xcodebuild is present, else None."""
+    try:
+        res = subprocess.run(
+            ["xcodebuild", "-version"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=10,
+        )
+    except Exception:
+        return None
+    if res.returncode != 0:
+        return None
+    m = re.search(r"Xcode\s+(\d+)", res.stdout)
+    return int(m.group(1)) if m else None
 
 
 def deterministic_id(seed: str) -> str:
@@ -155,7 +176,9 @@ def patch_info_plist(
     else:
         plist.pop("UIDesignRequiresCompatibility", None)
 
-    if "UIApplicationSceneManifest" not in plist:
+    xcode_major = detect_xcode_major()
+    needs_uiscene_fallback = xcode_major is None or xcode_major >= 26
+    if "UIApplicationSceneManifest" not in plist and needs_uiscene_fallback:
         plist["UIApplicationSceneManifest"] = {
             "UIApplicationSupportsMultipleScenes": False,
             "UISceneConfigurations": {
@@ -449,8 +472,9 @@ def main(argv: List[str] | None = None) -> int:
     sdk_dir = Path(args.sdk_dir).resolve()
     host_src = Path(args.host_src).resolve()
 
-    # 1. Patch base/main.py strictly after ios_populate
+    # 1. Patch base/main.py strictly after ios_populate, and bundle mod libraries/shims
     patch_base_main_py(proj_dir / "base" / "main.py")
+    install_mod_libs(proj_dir / "base" / "lib", py_major=args.py_major)
 
     # 2. Patch Info.plist
     patch_info_plist(

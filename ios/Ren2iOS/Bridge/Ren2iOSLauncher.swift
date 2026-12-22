@@ -79,6 +79,8 @@ public final class Ren2iOSLauncher: NSObject {
             }
         }
 
+        // Allow UIKit to commit launcher teardown and landscape geometry before SDL initializes its window.
+        CFRunLoopRunInMode(.defaultMode, 0.12, false)
         CFRunLoopStop(CFRunLoopGetMain())
     }
 
