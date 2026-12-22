@@ -91,6 +91,12 @@ final class CatalogStore: ObservableObject {
         try save()
     }
 
+    func setUILayoutMode(id: UUID, mode: UILayoutMode) throws {
+        guard let idx = games.firstIndex(where: { $0.id == id }) else { return }
+        games[idx].uiLayoutMode = mode
+        try save()
+    }
+
     func saveCover(for id: UUID, rawImageData: Data) throws {
         guard let image = UIImage(data: rawImageData) else { return }
         let resized = resizeCover(image, maxSide: 512)

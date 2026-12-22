@@ -10,6 +10,7 @@ struct GameSettingsSheet: View {
     @ObservedObject private var l10n = LocalizationManager.shared
     @State private var titleText: String = ""
     @State private var keyboardMode: KeyboardMode = .auto
+    @State private var uiLayoutMode: UILayoutMode = .auto
     @State private var showDeleteConfirm = false
     @State private var errorMessage: String?
 
@@ -48,6 +49,21 @@ struct GameSettingsSheet: View {
                 ) {
                     Picker(l10n.t("Режим", "Mode"), selection: $keyboardMode) {
                         ForEach(KeyboardMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section(
+                    header: Text(l10n.t("Интерфейс игры", "Game UI Layout")),
+                    footer: Text(l10n.t(
+                        "«Авто» отключает phone-масштабирование для PC-игр, чтобы текст и меню не съезжали за рамку диалогового окна.",
+                        "\"Auto\" uses desktop/tablet layout for PC games so dialogue text and menus do not overflow their boxes."
+                    ))
+                ) {
+                    Picker(l10n.t("Разметка", "Layout"), selection: $uiLayoutMode) {
+                        ForEach(UILayoutMode.allCases) { mode in
                             Text(mode.displayName).tag(mode)
                         }
                     }
@@ -106,6 +122,7 @@ struct GameSettingsSheet: View {
                         do {
                             try store.renameGame(id: game.id, newTitle: titleText)
                             try store.setKeyboardMode(id: game.id, mode: keyboardMode)
+                            try store.setUILayoutMode(id: game.id, mode: uiLayoutMode)
                             onDismiss()
                         } catch {
                             errorMessage = error.localizedDescription
@@ -116,6 +133,7 @@ struct GameSettingsSheet: View {
             .onAppear {
                 titleText = game.title
                 keyboardMode = game.keyboardMode
+                uiLayoutMode = game.uiLayoutMode
             }
             .alert(l10n.t("Удалить «\(game.title)»?", "Delete \"\(game.title)\"?"), isPresented: $showDeleteConfirm) {
                 Button(l10n.t("Удалить", "Delete"), role: .destructive) {

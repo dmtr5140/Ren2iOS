@@ -64,6 +64,11 @@ public final class Ren2iOSLauncher: NSObject {
         setenv("RENPY_HOST_GAMEDIR", gameDir.path, 1)
         setenv("RENPY_HOST_SAVEDIR", savesDir.path, 1)
         setenv("RENPY_HOST_SOURCE", game.source.rawValue, 1)
+        if game.effectiveDesktopLayout {
+            setenv("RENPY_VARIANT", "medium tablet touch ios mobile", 1)
+        } else {
+            unsetenv("RENPY_VARIANT")
+        }
         setenv("SDL_IOS_ORIENTATIONS", "LandscapeLeft LandscapeRight", 1)
         setenv("SDL_ORIENTATIONS", "LandscapeLeft LandscapeRight", 1)
 
